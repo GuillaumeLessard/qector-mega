@@ -1,0 +1,209 @@
+# Builds and tests the PRIVATE core (qector-mega-core, at the commit core.lock names) on Windows x64 and
+# macOS arm64, on this public repository's runners. Manual dispatch and `ci-*` tags only. Version 5.0.0;
+# nothing is published and no wheel or binary leaves the runner.
+#
+# This log is public. Every git, cargo, maturin, pip and check command runs through tools/ci/quiet.py, which
+# writes all of its output to a file and prints only the step name, its exit code and summed test counts:
+# no source line, file name or compiler message of the core reaches this log. When a step fails, the log
+# files are encrypted with age to the release key (tools/ci/release-ed25519.pub, published at
+# doi:10.5281/zenodo.25180612) and kept 7 days as an artifact only that key can open. The core checkout, its
+# target directory, the built wheel and the logs are deleted in an `if: always()` step.
+#
+# The core is fetched by tools/ci/fetch_core.py over SSH with CORE_DEPLOY_KEY (a read-only deploy key of
+# qector-mega-core), a secret of the `core-build` environment, which only `main` and `ci-*` tags may use. The
+# checkout must match core.lock: commit, tree and the SHA-256 of `git archive --format=tar <commit>`.
+#
+# gates: clippy -D warnings, lib / integration / doc tests on the platform's wheel aggregate (Python 3.13).
+# wheel: one cp39-abi3 release wheel (PyO3 abi3-py39) with the platform's licence notices and the build paths
+# remapped; verify_wheel_matrix.py --abi3 (incl. gate 11, PEP 639 metadata); tools/ci/wheel_static.py (leaks,
+# notices vs SBOM); then the same wheel installed in clean venvs of CPython 3.9, 3.11 and 3.13 and checked by
+# tools/ci/wheel_checks.py (Community tier). Actions: GitHub-owned only, pinned by commit.
+name: core-multios
+
+on:
+  workflow_dispatch: {}
+  push:
+    tags: ["ci-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-multios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  gates:
+    name: gates-${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    environment: core-build
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: windows-x64, runner: windows-latest, features: wheel_windows }
+          - { label: macos-arm64, runner: macos-15, features: wheel_macos }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332  # v4.1.7
+        with:
+          path: pub
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.13"
+      - name: Paths
+        run: |
+          echo "CORE=$RUNNER_TEMP/core" >> "$GITHUB_ENV"
+          echo "QLOGS=$RUNNER_TEMP/qlogs" >> "$GITHUB_ENV"
+          echo "Q=python $GITHUB_WORKSPACE/pub/tools/ci/quiet.py" >> "$GITHUB_ENV"
+      - name: Fetch the core at core.lock
+        env:
+          CORE_DEPLOY_KEY: ${{ secrets.CORE_DEPLOY_KEY }}
+        run: python pub/tools/ci/fetch_core.py pub/core.lock "$CORE" "$QLOGS"
+      - name: Toolchain (the core's rust-toolchain.toml), protoc, numpy
+        run: |
+          $Q toolchain "$QLOGS" --cwd "$CORE" -- rustup toolchain install
+          $Q clippy-component "$QLOGS" --cwd "$CORE" -- rustup component add clippy
+          if [ "$RUNNER_OS" = "Windows" ]; then $Q protoc "$QLOGS" -- choco install -y --no-progress protoc; else $Q protoc "$QLOGS" -- brew install protobuf; fi
+          $Q numpy "$QLOGS" -- python -m pip install numpy
+      - name: PYO3_PYTHON (versioned interpreter, so build.rs finds its -config)
+        run: |
+          python - <<'PY' >> "$GITHUB_ENV"
+          import os, sys
+          v = os.path.join(os.path.dirname(sys.executable), "python%d.%d" % sys.version_info[:2])
+          print("PYO3_PYTHON=" + (v if os.name != "nt" and os.path.exists(v) else sys.executable))
+          PY
+      - name: clippy (all targets, -D warnings)
+        run: $Q clippy "$QLOGS" --cwd "$CORE" -- cargo clippy --locked --all-targets --no-default-features --features ${{ matrix.features }} -- -D warnings
+      - name: lib tests
+        run: $Q test-lib "$QLOGS" --cwd "$CORE" -- cargo test --locked --lib --no-default-features --features ${{ matrix.features }}
+      - name: integration tests
+        run: $Q test-integration "$QLOGS" --cwd "$CORE" -- cargo test --locked --test '*' --no-default-features --features ${{ matrix.features }}
+      - name: doc tests
+        run: $Q test-doc "$QLOGS" --cwd "$CORE" -- cargo test --locked --doc --no-default-features --features ${{ matrix.features }}
+      - name: Seal the logs (failure only)
+        if: failure()
+        run: |
+          $Q pyrage "$RUNNER_TEMP/qlogs-meta" -- python -m pip install pyrage
+          python pub/tools/ci/seal_logs.py "$QLOGS" pub/tools/ci/release-ed25519.pub "$RUNNER_TEMP/gates-${{ matrix.label }}.age"
+      - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
+        if: failure()
+        with:
+          name: gates-${{ matrix.label }}-logs-age
+          path: ${{ runner.temp }}/gates-${{ matrix.label }}.age
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Wipe the core, its target directory and the logs
+        if: always()
+        run: |
+          rm -rf "$CORE" "$QLOGS" "$RUNNER_TEMP/qlogs-meta" "$RUNNER_TEMP"/qector-* "$RUNNER_TEMP"/*.age
+          echo "wiped: core $([ -e "$CORE" ] && echo PRESENT || echo gone), logs $([ -e "$QLOGS" ] && echo PRESENT || echo gone)"
+
+  wheel:
+    name: wheel-${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    environment: core-build
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: windows-x64, runner: windows-latest, features: wheel_windows }
+          - { label: macos-arm64, runner: macos-15, features: wheel_macos }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332  # v4.1.7
+        with:
+          path: pub
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        id: py39
+        with:
+          python-version: "3.9"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        id: py311
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        id: py313
+        with:
+          python-version: "3.13"
+      - name: Paths
+        run: |
+          echo "CORE=$RUNNER_TEMP/core" >> "$GITHUB_ENV"
+          echo "QLOGS=$RUNNER_TEMP/qlogs" >> "$GITHUB_ENV"
+          echo "QDIST=$RUNNER_TEMP/qdist" >> "$GITHUB_ENV"
+          echo "Q=python $GITHUB_WORKSPACE/pub/tools/ci/quiet.py" >> "$GITHUB_ENV"
+      - name: Fetch the core at core.lock
+        env:
+          CORE_DEPLOY_KEY: ${{ secrets.CORE_DEPLOY_KEY }}
+        run: python pub/tools/ci/fetch_core.py pub/core.lock "$CORE" "$QLOGS"
+      - name: Toolchain (the core's rust-toolchain.toml), protoc, maturin
+        run: |
+          $Q toolchain "$QLOGS" --cwd "$CORE" -- rustup toolchain install
+          if [ "$RUNNER_OS" = "Windows" ]; then $Q protoc "$QLOGS" -- choco install -y --no-progress protoc; else $Q protoc "$QLOGS" -- brew install protobuf; fi
+          $Q maturin "$QLOGS" -- python -m pip install "maturin>=1.15,<2.0"
+      - name: Remap build paths out of the binary
+        # Registry, checkout and toolchain sysroot; build.rs redacts the values in build_info().rustflags.
+        working-directory: ${{ runner.temp }}/core
+        run: |
+          python - <<'PY' >> "$GITHUB_ENV"
+          import os, subprocess
+          home = os.environ.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo")
+          reg = os.path.join(home, "registry", "src")
+          core = os.path.normpath(os.environ["CORE"])  # Windows: D:\a\_temp/core -> D:\a\_temp\core, as rustc sees it
+          sysroot = subprocess.run(["rustc", "--print", "sysroot"], check=True, capture_output=True, text=True).stdout.strip()
+          print(f"RUSTFLAGS=--remap-path-prefix={reg}=/deps --remap-path-prefix={core}=/qector --remap-path-prefix={sysroot}=/rustc")
+          PY
+      - name: Platform licence notices
+        run: cp "$CORE/tools/wheel_notices/${{ matrix.label }}/THIRD_PARTY_NOTICES.txt" "$CORE/tools/wheel_notices/THIRD_PARTY_NOTICES.txt"
+      - name: maturin build (release, stripped, cp39-abi3)
+        env:
+          QECTOR_WHEEL_BUILD: "1"
+        run: |
+          export QECTOR_BUILD_GIT_SHA="$(git -C "$CORE" rev-parse HEAD)"
+          $Q maturin-build "$QLOGS" --cwd "$CORE" -- maturin build --release --strip --locked -i python --no-default-features --features "${{ matrix.features }},pyo3/abi3-py39" --out "$QDIST"
+      - name: verify_wheel_matrix.py --abi3 (incl. gate 11, PEP 639 metadata)
+        run: $Q verify-wheel-matrix "$QLOGS" --cwd "$CORE" -- python scripts/verify_wheel_matrix.py --dist "$QDIST" --python-version 3.9 --abi3
+      - name: Leaks, payload, licence notices vs SBOM
+        run: $Q wheel-static "$QLOGS" -- python pub/tools/ci/wheel_static.py "$(ls "$QDIST"/*.whl)" "$CORE" ${{ matrix.label }}
+      - name: Install in clean venvs and check (CPython 3.9, 3.11, 3.13; Community tier)
+        run: |
+          WHEEL="$(ls "$QDIST"/*.whl)"
+          CHECKS="$GITHUB_WORKSPACE/pub/tools/ci/wheel_checks.py"
+          rc=0
+          for spec in "3.9|${{ steps.py39.outputs.python-path }}" "3.11|${{ steps.py311.outputs.python-path }}" "3.13|${{ steps.py313.outputs.python-path }}"; do
+            v="${spec%%|*}"; exe="${spec#*|}"; venv="$RUNNER_TEMP/qv$v"
+            "$exe" -m venv "$venv"
+            if [ -x "$venv/Scripts/python.exe" ]; then PY="$venv/Scripts/python.exe"; else PY="$venv/bin/python"; fi
+            $Q "install-py$v" "$QLOGS" --cwd "$RUNNER_TEMP" -- "$PY" -m pip install "$WHEEL" || rc=1
+            $Q "checks-py$v" "$QLOGS" --cwd "$RUNNER_TEMP" -- "$PY" -I "$CHECKS" "python,cascade,gnn,fusion,ultra_beam,cram_tier,online,rl,mcp,grpc" || rc=1
+          done
+          exit $rc
+      - name: Seal the logs (failure only)
+        if: failure()
+        run: |
+          $Q pyrage "$RUNNER_TEMP/qlogs-meta" -- python -m pip install pyrage
+          python pub/tools/ci/seal_logs.py "$QLOGS" pub/tools/ci/release-ed25519.pub "$RUNNER_TEMP/wheel-${{ matrix.label }}.age"
+      - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
+        if: failure()
+        with:
+          name: wheel-${{ matrix.label }}-logs-age
+          path: ${{ runner.temp }}/wheel-${{ matrix.label }}.age
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Wipe the core, its target directory, the wheel and the logs
+        if: always()
+        run: |
+          rm -rf "$CORE" "$QLOGS" "$QDIST" "$RUNNER_TEMP/qlogs-meta" "$RUNNER_TEMP"/qv3.* "$RUNNER_TEMP"/qector-* "$RUNNER_TEMP"/*.age
+          echo "wiped: core $([ -e "$CORE" ] && echo PRESENT || echo gone), wheel $([ -e "$QDIST" ] && echo PRESENT || echo gone), logs $([ -e "$QLOGS" ] && echo PRESENT || echo gone)"
