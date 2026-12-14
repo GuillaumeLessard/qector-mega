@@ -1,0 +1,5 @@
+e97ec900eac76f6f6bd31ddc319973ba3112a9d1a7631da12c005832a73d08cd  qector_mega-5.0.0-cp39-cp39-manylinux_2_35_x86_64.whl
+319192f8655665eee4b32ba4ea65b1fde1cb3fd2c5b4d86bec985d85d3eac77c  qector_mega-5.0.0-cp310-cp310-manylinux_2_35_x86_64.whl
+f08f1e99232cf17ddce5419b4a01211463613ba6084e0453ebc18b2f7252313e  qector_mega-5.0.0-cp311-cp311-manylinux_2_35_x86_64.whl
+cfab54f0556e2805ad60223daa76aed13b8e852c04303980600aeaef090197af  qector_mega-5.0.0-cp312-cp312-manylinux_2_35_x86_64.whl
+a1d7da7bdc1d9c91a78de619581a59f4393150757de3703c07450a18e2c2d3e8  qector_mega-5.0.0-cp313-cp313-manylinux_2_35_x86_64.whl

@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use QECTOR Mega, please cite the technical white paper."
+title: "QECTOR Mega 5.0.0: Residual-Faithful Decoding for Quantum Error Correction"
+type: software
+authors:
+  - family-names: Lessard
+    given-names: Guillaume
+    orcid: "https://orcid.org/0009-0000-3465-3753"
+    affiliation: "iD01t Productions"
+version: "5.0.0"
+date-released: "2026-12-13"
+preferred-citation:
+  type: report
+  title: "QECTOR Mega 5.0.0: Residual-Faithful Decoding for Quantum Error Correction. Mathematical Foundations, Architecture and Measured Performance"
+  authors:
+    - family-names: Lessard
+      given-names: Guillaume
+      orcid: "https://orcid.org/0009-0000-3465-3753"
+  year: 2026
+  month: 12
+  doi: "10.5281/zenodo.25178874"
+  institution:
+    name: "iD01t Productions"

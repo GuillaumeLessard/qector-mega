@@ -1,0 +1,10 @@
+# core.lock: the exact commit of the private core repository that this public repository refers to.
+# A release build checks the core out at `commit` and fails unless the SHA-256 of
+# `git archive --format=tar <commit>` equals `archive_sha256`.
+schema = 1
+core_repository = "qector-mega-core"
+commit = "8a97eec4550d6ed0cbd0d6de6ba625bbcaf2b1a4"
+tree = "4d3a0662538737739cec185dff4874da002e177a"
+archive_sha256 = "effb82d35a7bbe78e230143358a6cd8a747e87fb228cef9e318ae4756858d9e3"
+package_version = "5.0.0"
+library_commit = "e409ddac047146be8e754fe181d6381ef4f65553"

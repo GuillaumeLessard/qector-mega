@@ -1,0 +1,17 @@
+# This repository never carries crate files, build outputs, keys or licences.
+*.rs
+*.cu
+Cargo.toml
+Cargo.lock
+build.rs
+/src/
+/native/
+/kernels/
+/target/
+*.pdb
+*.pem
+*.key
+license.key
+licence.key
+.env
+__pycache__/

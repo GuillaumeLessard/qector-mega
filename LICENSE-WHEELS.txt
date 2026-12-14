@@ -1,0 +1,7 @@
+qector_mega 5.0.0
+SPDX-License-Identifier: LicenseRef-Qector-Proprietary
+Copyright (c) 2026 Guillaume Lessard. All rights reserved. Proprietary and confidential.
+
+This file is a notice, not a licence grant. The licence terms are provided by the copyright holder:
+https://qector.store, admin@qector.store.
+Third-party components and their notices: THIRD_PARTY_NOTICES.txt.
