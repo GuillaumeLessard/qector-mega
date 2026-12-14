@@ -35,7 +35,7 @@ No release asset is published in this repository yet.
 
 2. Ask the library what it is:
 
-       python -c "import qector_mega as qm; print(qm.__version__, qm.build_info()['git_commit'])"
+       python -c "import qector_mega as qm; print(qm.__version__, qm.build_info()['git_commit'][:7])"
 
    Release 5.0.0 reports commit `e409dda`.
 
