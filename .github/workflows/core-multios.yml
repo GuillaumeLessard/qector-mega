@@ -1,6 +1,9 @@
 # Builds and tests the PRIVATE core (qector-mega-core, at the commit core.lock names) on Windows x64 and
-# macOS arm64, on this public repository's runners. Manual dispatch and `ci-*` tags only. Version 5.0.0;
-# nothing is published and no wheel or binary leaves the runner.
+# macOS arm64, on this public repository's runners. Manual dispatch, `ci-*` tags and the tag `v5.0.0`.
+# On a manual run or a `ci-*` tag nothing is published and no wheel leaves the runner. On the tag `v5.0.0`
+# only, each wheel that passed every check is kept as an artifact, and the job `release` (environment
+# `release`: the owner approves it) attaches the two wheels and the combined SHA256SUMS to the draft GitHub
+# Release v5.0.0, which already holds the five Linux wheels, and publishes it. No source file, no sdist.
 #
 # This log is public. Every git, cargo, maturin, pip and check command runs through tools/ci/quiet.py, which
 # writes all of its output to a file and prints only the step name, its exit code and summed test counts:
@@ -10,7 +13,7 @@
 # target directory, the built wheel and the logs are deleted in an `if: always()` step.
 #
 # The core is fetched by tools/ci/fetch_core.py over SSH with CORE_DEPLOY_KEY (a read-only deploy key of
-# qector-mega-core), a secret of the `core-build` environment, which only `main` and `ci-*` tags may use. The
+# qector-mega-core), a secret of the `core-build` environment, which only `main`, `ci-*` tags and the tag `v5.0.0` may use. The
 # checkout must match core.lock: commit, tree and the SHA-256 of `git archive --format=tar <commit>`.
 #
 # gates: clippy -D warnings, lib / integration / doc tests on the platform's wheel aggregate (Python 3.13).
@@ -24,7 +27,7 @@ name: core-multios
 on:
   workflow_dispatch: {}
   push:
-    tags: ["ci-*"]
+    tags: ["ci-*", "v5.0.0"]
 
 permissions:
   contents: read
@@ -205,6 +208,27 @@ jobs:
             $Q "checks-py$v" "$QLOGS" --cwd "$RUNNER_TEMP" -- "$PY" -I "$CHECKS" "python,cascade,gnn,fusion,ultra_beam,cram_tier,online,rl,mcp,grpc" || rc=1
           done
           exit $rc
+      - name: Keep the verified wheel for the release (tag v5.0.0 only)
+        # Reached only when every check above passed. The file name and its SHA-256 are public metadata.
+        if: github.ref == 'refs/tags/v5.0.0'
+        run: |
+          mkdir -p "$RUNNER_TEMP/qrelease"
+          cp "$QDIST"/*.whl "$RUNNER_TEMP/qrelease/"
+          cd "$RUNNER_TEMP/qrelease"
+          python - <<'PY'
+          import glob, hashlib
+          for name in sorted(glob.glob("*.whl")):
+              digest = hashlib.sha256(open(name, "rb").read()).hexdigest()
+              open(name + ".sha256", "w", newline="\n").write(f"{digest}  {name}\n")
+              print(f"{digest}  {name}")
+          PY
+      - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
+        if: github.ref == 'refs/tags/v5.0.0'
+        with:
+          name: wheel-${{ matrix.label }}
+          path: ${{ runner.temp }}/qrelease/
+          if-no-files-found: error
+          retention-days: 7
       - name: Seal the logs (failure only)
         if: failure()
         run: |
@@ -220,5 +244,47 @@ jobs:
       - name: Wipe the core, its target directory, the wheel and the logs
         if: always()
         run: |
-          rm -rf "$CORE" "$QLOGS" "$QDIST" "$RUNNER_TEMP/qlogs-meta" "$RUNNER_TEMP"/qv3.* "$RUNNER_TEMP"/qector-* "$RUNNER_TEMP"/*.age
+          rm -rf "$CORE" "$QLOGS" "$QDIST" "$RUNNER_TEMP/qrelease" "$RUNNER_TEMP/qlogs-meta" "$RUNNER_TEMP"/qv3.* "$RUNNER_TEMP"/qector-* "$RUNNER_TEMP"/*.age
           echo "wiped: core $([ -e "$CORE" ] && echo PRESENT || echo gone), wheel $([ -e "$QDIST" ] && echo PRESENT || echo gone), logs $([ -e "$QLOGS" ] && echo PRESENT || echo gone)"
+
+  release:
+    # Tag v5.0.0 only, after both gates and both wheels are green, and after the owner approves the
+    # `release` environment. The draft release v5.0.0 already holds the five Linux r6 wheels (attached from
+    # the owner's machine); they are checked here against verify/SHA256SUMS-5.0.0-r6.txt before publication.
+    name: release-v5.0.0
+    if: github.ref == 'refs/tags/v5.0.0'
+    needs: [gates, wheel]
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332  # v4.1.7
+        with:
+          path: pub
+          persist-credentials: false
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16  # v4.1.8
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/assets
+      - name: Check the seven wheels, write SHA256SUMS, attach, publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: ${{ runner.temp }}/assets
+        run: |
+          set -euo pipefail
+          WIN=qector_mega-5.0.0-cp39-abi3-win_amd64.whl
+          MAC=qector_mega-5.0.0-cp39-abi3-macosx_11_0_arm64.whl
+          sha256sum -c "$WIN.sha256" "$MAC.sha256"
+          [ "$(ls *.whl | wc -l)" = 2 ]
+          gh release download v5.0.0 --repo "$GITHUB_REPOSITORY" --pattern '*manylinux*.whl' --dir .
+          sha256sum -c "$GITHUB_WORKSPACE/pub/verify/SHA256SUMS-5.0.0-r6.txt"
+          [ "$(ls *.whl | wc -l)" = 7 ]
+          sha256sum *.whl > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload v5.0.0 "$WIN" "$MAC" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit v5.0.0 --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view v5.0.0 --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '"draft=\(.isDraft) assets=\(.assets|length)"'

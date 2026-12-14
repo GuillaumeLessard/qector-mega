@@ -11,11 +11,21 @@ is built from, and, when a release is published here, its wheel files.
 
 ## Status
 
-| Version | Platforms | Where |
-|---|---|---|
-| 5.0.0 (release build r6) | Linux x86_64, glibc 2.35 or later, CPython 3.9 to 3.13 | Wheels are distributed by the author. |
+Release 5.0.0. The wheels and their `SHA256SUMS` are the assets of
+[GitHub Release v5.0.0](https://github.com/GuillaumeLessard/qector-mega/releases/tag/v5.0.0).
 
-No release asset is published in this repository yet.
+| Platform | Wheels | Feature set | Built from |
+|---|---|---|---|
+| Linux x86_64, glibc 2.35 or later | five, one per CPython 3.9 to 3.13 (`manylinux_2_35_x86_64`) | full | library commit `e409dda` (release build r6) |
+| Windows x64 | one, `cp39-abi3-win_amd64` (CPython 3.9 or later) | portable | core commit `3f8ae81` |
+| macOS 11 or later, Apple silicon | one, `cp39-abi3-macosx_11_0_arm64` (CPython 3.9 or later) | portable | core commit `3f8ae81` |
+
+The portable feature set is the CPU library (`python`, `cascade`, `gnn`, `fusion`, `ultra_beam`, `cram_tier`,
+`online`, `rl`, `mcp`, `grpc`): it has no CUDA, OpenCL, FPGA or MLIR back end. Core commit `3f8ae81` is the 5.0.0
+source plus packaging and portability changes (two feature aggregates, the redaction of build paths, and edits to
+tests); `core.lock` names it. The Windows and macOS wheels were built and checked on this repository's runners
+after the provenance record below was published, so that record and its signed checksum list cover the five Linux
+wheels only.
 
 ## Documents
 
@@ -29,17 +39,18 @@ No release asset is published in this repository yet.
 
 ## Checking a wheel you hold
 
-1. Compare its SHA-256 with the published list:
+1. Compare its SHA-256 with the published list (`SHA256SUMS` of the release lists the seven wheels;
+   `verify/SHA256SUMS-5.0.0-r6.txt` lists the five Linux wheels):
 
-       sha256sum -c --ignore-missing verify/SHA256SUMS-5.0.0-r6.txt
+       sha256sum -c --ignore-missing SHA256SUMS
 
 2. Ask the library what it is:
 
        python -c "import qector_mega as qm; print(qm.__version__, qm.build_info()['git_commit'][:7])"
 
-   Release 5.0.0 reports commit `e409dda`.
+   The Linux wheels report commit `e409dda`; the Windows and macOS wheels report `3f8ae81`.
 
-3. The checksum list is also in the provenance record above, signed with the release key
+3. The checksum list of the five Linux wheels is also in the provenance record above, signed with the release key
    (Ed25519, fingerprint `SHA256:BMPcvUKLEveRLmbAur6bWN+rp5awEuzPDwHiIaYtuDM`). `VERIFY.md` in that record gives the
    commands.
 
