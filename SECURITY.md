@@ -9,7 +9,7 @@ Include the output of `qector_mega.build_info()` and the steps that show the pro
 
 | Version | Supported |
 |---|---|
-| 5.0.x | yes |
+| Latest 5.x (5.0.x) | yes |
 
 ## Authenticity of releases
 
