@@ -1,0 +1,22 @@
+# TEMPLATE. To activate, the owner copies this file to .github/workflows/guard.yml.
+name: guard
+# The only workflow of this repository until the release pipeline exists.
+# It uses no third-party action, so there is nothing to pin.
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  no-crate-files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch this commit
+        run: |
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Guard
+        run: bash tools/guard_no_crate_files.sh
