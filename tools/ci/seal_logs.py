@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Encrypt a log directory to the release key, so a failed run can be debugged without publishing its logs.
+"""Encrypt a log directory to the CI-log key, so a failed run can be debugged without publishing its logs.
 
-    seal_logs.py LOGDIR RECIPIENT.pub OUT.age
+    seal_logs.py LOGDIR RECIPIENT_FILE OUT.age
 
-LOGDIR is packed as logs.tar.gz and encrypted with age (pyrage) to the ssh-ed25519 public key RECIPIENT.pub
-(tools/ci/release-ed25519.pub: the release key published at doi:10.5281/zenodo.25180612). Only the holder of the
-matching private key can read it:
+LOGDIR is packed as logs.tar.gz and encrypted with age (pyrage) to the recipient in RECIPIENT_FILE
+(tools/ci/ci-logs.age.pub: a dedicated `age1...` X25519 key; the release signing key is not used for this).
+Lines starting with `#` are comments; exactly one recipient line is required. Only the holder of the matching
+identity can read the result:
 
-    age -d -i ~/.ssh/qector_release_signing logs.age | tar xz        (or pyrage.decrypt with pyrage.ssh.Identity)
+    age -d -i ~/.config/age/qector-ci-logs.txt logs.age | tar xz
 
 stdout: the output's size and SHA-256 only. Exit 0 when OUT.age is written.
 """
@@ -28,7 +29,11 @@ def main():
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         tar.add(logdir, arcname="logs")
-    rec = pyrage.ssh.Recipient.from_str(open(recipient, encoding="ascii").read().strip())
+    lines = [l.strip() for l in open(recipient, encoding="ascii") if l.strip() and not l.startswith("#")]
+    if len(lines) != 1 or not lines[0].startswith("age1"):
+        print("seal_logs: the recipient file must hold exactly one age1... recipient")
+        return 1
+    rec = pyrage.x25519.Recipient.from_str(lines[0])
     data = pyrage.encrypt(buf.getvalue(), [rec])
     with open(out, "wb") as fh:
         fh.write(data)

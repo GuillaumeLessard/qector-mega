@@ -5,8 +5,8 @@
 # This log is public. Every git, cargo, maturin, pip and check command runs through tools/ci/quiet.py, which
 # writes all of its output to a file and prints only the step name, its exit code and summed test counts:
 # no source line, file name or compiler message of the core reaches this log. When a step fails, the log
-# files are encrypted with age to the release key (tools/ci/release-ed25519.pub, published at
-# doi:10.5281/zenodo.25180612) and kept 7 days as an artifact only that key can open. The core checkout, its
+# files are encrypted with age to a dedicated CI-log key (tools/ci/ci-logs.age.pub; not the release signing
+# key) and kept 7 days as an artifact only that key's holder can open. The core checkout, its
 # target directory, the built wheel and the logs are deleted in an `if: always()` step.
 #
 # The core is fetched by tools/ci/fetch_core.py over SSH with CORE_DEPLOY_KEY (a read-only deploy key of
@@ -15,7 +15,8 @@
 #
 # gates: clippy -D warnings, lib / integration / doc tests on the platform's wheel aggregate (Python 3.13).
 # wheel: one cp39-abi3 release wheel (PyO3 abi3-py39) with the platform's licence notices and the build paths
-# remapped; verify_wheel_matrix.py --abi3 (incl. gate 11, PEP 639 metadata); tools/ci/wheel_static.py (leaks,
+# remapped; the wheel's name and platform tag; verify_wheel_matrix.py --abi3 (gate 8: linked libraries and
+# minimum OS; gate 11: PEP 639 metadata); tools/ci/wheel_static.py (leaks,
 # notices vs SBOM); then the same wheel installed in clean venvs of CPython 3.9, 3.11 and 3.13 and checked by
 # tools/ci/wheel_checks.py (Community tier). Actions: GitHub-owned only, pinned by commit.
 name: core-multios
@@ -35,6 +36,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
+  # Minimum macOS of the arm64 wheel: the tag must be macosx_11_0_arm64 whatever the runner image
+  # (checked below, and against the binary's LC_BUILD_VERSION by verify_wheel_matrix.py gate 8).
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
 
 jobs:
   gates:
@@ -93,7 +97,7 @@ jobs:
         if: failure()
         run: |
           $Q pyrage "$RUNNER_TEMP/qlogs-meta" -- python -m pip install pyrage
-          python pub/tools/ci/seal_logs.py "$QLOGS" pub/tools/ci/release-ed25519.pub "$RUNNER_TEMP/gates-${{ matrix.label }}.age"
+          python pub/tools/ci/seal_logs.py "$QLOGS" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/gates-${{ matrix.label }}.age"
       - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
         if: failure()
         with:
@@ -173,7 +177,18 @@ jobs:
         run: |
           export QECTOR_BUILD_GIT_SHA="$(git -C "$CORE" rev-parse HEAD)"
           $Q maturin-build "$QLOGS" --cwd "$CORE" -- maturin build --release --strip --locked -i python --no-default-features --features "${{ matrix.features }},pyo3/abi3-py39" --out "$QDIST"
-      - name: verify_wheel_matrix.py --abi3 (incl. gate 11, PEP 639 metadata)
+      - name: Wheel file name and platform tag
+        # The file name is public metadata (package, version, tags); nothing else is printed.
+        run: |
+          NAME="$(basename "$(ls "$QDIST"/*.whl)")"
+          echo "wheel: $NAME"
+          case "${{ matrix.label }}" in
+            macos-arm64) WANT="qector_mega-5.0.0-cp39-abi3-macosx_11_0_arm64.whl" ;;
+            windows-x64) WANT="qector_mega-5.0.0-cp39-abi3-win_amd64.whl" ;;
+          esac
+          if [ "$NAME" != "$WANT" ]; then echo "::error::expected $WANT"; exit 1; fi
+          echo "- \`wheel: $NAME\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: verify_wheel_matrix.py --abi3 (incl. gates 8 and 11)
         run: $Q verify-wheel-matrix "$QLOGS" --cwd "$CORE" -- python scripts/verify_wheel_matrix.py --dist "$QDIST" --python-version 3.9 --abi3
       - name: Leaks, payload, licence notices vs SBOM
         run: $Q wheel-static "$QLOGS" -- python pub/tools/ci/wheel_static.py "$(ls "$QDIST"/*.whl)" "$CORE" ${{ matrix.label }}
@@ -194,7 +209,7 @@ jobs:
         if: failure()
         run: |
           $Q pyrage "$RUNNER_TEMP/qlogs-meta" -- python -m pip install pyrage
-          python pub/tools/ci/seal_logs.py "$QLOGS" pub/tools/ci/release-ed25519.pub "$RUNNER_TEMP/wheel-${{ matrix.label }}.age"
+          python pub/tools/ci/seal_logs.py "$QLOGS" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/wheel-${{ matrix.label }}.age"
       - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
         if: failure()
         with:
