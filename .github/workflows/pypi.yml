@@ -1,0 +1,63 @@
+# Publishes the 7 wheels of GitHub Release v5.0.0 to PyPI as qector-mega 5.0.0.
+#
+# Manual dispatch only, behind the `pypi` environment (the owner approves each run). Trusted publishing (OIDC):
+# PyPI holds a pending publisher for project qector-mega, owner GuillaumeLessard, repository qector-mega,
+# workflow pypi.yml, environment pypi, under the personal account id01t. No API token is stored anywhere.
+#
+# The job uploads the release assets as they are (it builds nothing): each wheel is checked against the release's
+# SHA256SUMS first, and no sdist exists. The Windows wheel goes first because PyPI takes the project page text from
+# the first file of a release, and that wheel carries the PyPI README; the other six follow.
+name: pypi
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag whose wheels are published"
+        required: true
+        default: "v5.0.0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pypi
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish-pypi
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/qector-mega/
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download the release wheels and check them against SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p first rest
+          gh release download "$TAG" --pattern '*.whl' --pattern SHA256SUMS --dir all
+          cd all
+          sha256sum -c SHA256SUMS
+          [ "$(ls *.whl | wc -l)" = 7 ]
+          [ -z "$(ls | grep -vE '\.whl$|^SHA256SUMS$' || true)" ]
+          mv qector_mega-5.0.0-cp39-abi3-win_amd64.whl ../first/
+          mv *.whl ../rest/
+          cd ..
+          ls first rest
+      - name: Upload the Windows wheel first (its metadata carries the PyPI README)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          packages-dir: first/
+      - name: Upload the other six wheels
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          packages-dir: rest/
