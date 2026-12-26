@@ -1,19 +1,26 @@
 # Builds and tests the PRIVATE core (qector-mega-core, at the commit core.lock names) on Windows x64 and
-# macOS arm64, on this public repository's runners. Manual dispatch, `ci-*` tags and the tag `v5.0.0`.
-# On a manual run or a `ci-*` tag nothing is published and no wheel leaves the runner. On the tag `v5.0.0`
-# only, each wheel that passed every check is kept as an artifact, and the job `release` (environment
-# `release`: the owner approves it) attaches the two wheels and the combined SHA256SUMS to the draft GitHub
-# Release v5.0.0, which already holds the five Linux wheels, and publishes it. No source file, no sdist.
+# macOS arm64, on this public repository's runners. Manual dispatch, `ci-*` branches and tags, and the tag `v5.1.0`.
+# On a manual run or a `ci-*` ref nothing is published. On a `ci-*` ref a wheel that passed every check is
+# kept for review, encrypted (see below). On the tag `v5.1.0` only, each wheel that passed every check is
+# kept as an artifact, and the job `release` (environment `release`: the owner approves it) attaches the two
+# wheels and the combined SHA256SUMS to the draft GitHub Release v5.1.0, which already holds the five Linux
+# wheels, and publishes it. No source file, no sdist.
+#
+# Feature sets: Windows has every feature of the Linux wheel; macOS has all but cuda, cutlass (no NVIDIA
+# driver exists for macOS) and avx512 (x86 only). windows-2022: CUDA 12.9 accepts Visual Studio 2022 and
+# refuses the newer one of windows-latest. The core's scripts/ci_native_deps.py installs NVIDIA's compiler,
+# CUTLASS and MS-MPI, each pinned by SHA-256 or commit. No runner has an NVIDIA GPU: those paths are compiled,
+# linked and checked for a typed refusal here, not executed.
 #
 # This log is public. Every git, cargo, maturin, pip and check command runs through tools/ci/quiet.py, which
 # writes all of its output to a file and prints only the step name, its exit code and summed test counts:
 # no source line, file name or compiler message of the core reaches this log. When a step fails, the log
-# files are encrypted with age to a dedicated CI-log key (tools/ci/ci-logs.age.pub; not the release signing
-# key) and kept 7 days as an artifact only that key's holder can open. The core checkout, its
+# files are encrypted with age to the recipients in tools/ci/ci-logs.age.pub (CI keys; not the release signing
+# key) and kept 7 days as an artifact only a holder of one of those keys can open. The core checkout, its
 # target directory, the built wheel and the logs are deleted in an `if: always()` step.
 #
 # The core is fetched by tools/ci/fetch_core.py over SSH with CORE_DEPLOY_KEY (a read-only deploy key of
-# qector-mega-core), a secret of the `core-build` environment, which only `main`, `ci-*` tags and the tag `v5.0.0` may use. The
+# qector-mega-core), a secret of the `core-build` environment, which only `main`, `ci-*` refs and the release tag may use. The
 # checkout must match core.lock: commit, tree and the SHA-256 of `git archive --format=tar <commit>`.
 #
 # gates: clippy -D warnings, lib / integration / doc tests on the platform's wheel aggregate (Python 3.13).
@@ -21,13 +28,14 @@
 # remapped; the wheel's name and platform tag; verify_wheel_matrix.py --abi3 (gate 8: linked libraries and
 # minimum OS; gate 11: PEP 639 metadata); tools/ci/wheel_static.py (leaks,
 # notices vs SBOM); then the same wheel installed in clean venvs of CPython 3.9, 3.11 and 3.13 and checked by
-# tools/ci/wheel_checks.py (Community tier). Actions: GitHub-owned only, pinned by commit.
+# tools/ci/wheel_checks.py and by the core's wheel smoke suite (Community tier). Actions: GitHub-owned only, pinned by commit.
 name: core-multios
 
 on:
   workflow_dispatch: {}
   push:
-    tags: ["ci-*", "v5.0.0"]
+    branches: ["ci-*"]
+    tags: ["ci-*", "v5.1.0"]
 
 permissions:
   contents: read
@@ -39,6 +47,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
+  QVERSION: "5.1.0"
   # Minimum macOS of the arm64 wheel: the tag must be macosx_11_0_arm64 whatever the runner image
   # (checked below, and against the binary's LC_BUILD_VERSION by verify_wheel_matrix.py gate 8).
   MACOSX_DEPLOYMENT_TARGET: "11.0"
@@ -48,12 +57,12 @@ jobs:
     name: gates-${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
     environment: core-build
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { label: windows-x64, runner: windows-latest, features: wheel_windows }
+          - { label: windows-x64, runner: windows-2022, features: wheel_windows }
           - { label: macos-arm64, runner: macos-15, features: wheel_macos }
     defaults:
       run:
@@ -79,23 +88,37 @@ jobs:
         run: |
           $Q toolchain "$QLOGS" --cwd "$CORE" -- rustup toolchain install
           $Q clippy-component "$QLOGS" --cwd "$CORE" -- rustup component add clippy
-          if [ "$RUNNER_OS" = "Windows" ]; then $Q protoc "$QLOGS" -- choco install -y --no-progress protoc; else $Q protoc "$QLOGS" -- brew install protobuf; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then $Q protoc "$QLOGS" -- choco install -y --no-progress protoc; else $Q protoc-mpi "$QLOGS" -- brew install protobuf open-mpi; fi
           $Q numpy "$QLOGS" -- python -m pip install numpy
+      - name: Native inputs (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $Q native-deps "$QLOGS" -- python "$CORE/scripts/ci_native_deps.py" "$RUNNER_TEMP/qnative"
+          printf '%s\n' 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
       - name: PYO3_PYTHON (versioned interpreter, so build.rs finds its -config)
+        id: ready
         run: |
           python - <<'PY' >> "$GITHUB_ENV"
           import os, sys
           v = os.path.join(os.path.dirname(sys.executable), "python%d.%d" % sys.version_info[:2])
           print("PYO3_PYTHON=" + (v if os.name != "nt" and os.path.exists(v) else sys.executable))
           PY
+      # The three test steps also run when an earlier gate failed, so one run reports every failure; the job still fails.
       - name: clippy (all targets, -D warnings)
         run: $Q clippy "$QLOGS" --cwd "$CORE" -- cargo clippy --locked --all-targets --no-default-features --features ${{ matrix.features }} -- -D warnings
       - name: lib tests
-        run: $Q test-lib "$QLOGS" --cwd "$CORE" -- cargo test --locked --lib --no-default-features --features ${{ matrix.features }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: $Q test-lib "$QLOGS" --cwd "$CORE" -- cargo test --locked --no-fail-fast --lib --no-default-features --features ${{ matrix.features }}
       - name: integration tests
-        run: $Q test-integration "$QLOGS" --cwd "$CORE" -- cargo test --locked --test '*' --no-default-features --features ${{ matrix.features }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: $Q test-integration "$QLOGS" --cwd "$CORE" -- cargo test --locked --no-fail-fast --test '*' --no-default-features --features ${{ matrix.features }}
       - name: doc tests
-        run: $Q test-doc "$QLOGS" --cwd "$CORE" -- cargo test --locked --doc --no-default-features --features ${{ matrix.features }}
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        # cargo hands build.rs's link arguments to every target except doc tests, so on Windows the delay-loading
+        # of OpenCL.dll and msmpi.dll (build.rs) is repeated here; link.exe takes "-" for "/", which Git Bash rewrites.
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then export RUSTDOCFLAGS="-C link-arg=-DELAYLOAD:OpenCL.dll -C link-arg=-DELAYLOAD:msmpi.dll -C link-arg=-NODEFAULTLIB:LIBCMT -C link-arg=delayimp.lib"; fi
+          $Q test-doc "$QLOGS" --cwd "$CORE" -- cargo test --locked --no-fail-fast --doc --no-default-features --features ${{ matrix.features }}
       - name: Seal the logs (failure only)
         if: failure()
         run: |
@@ -111,19 +134,19 @@ jobs:
       - name: Wipe the core, its target directory and the logs
         if: always()
         run: |
-          rm -rf "$CORE" "$QLOGS" "$RUNNER_TEMP/qlogs-meta" "$RUNNER_TEMP"/qector-* "$RUNNER_TEMP"/*.age
+          rm -rf "$CORE" "$QLOGS" "$RUNNER_TEMP/qnative" "$RUNNER_TEMP/qlogs-meta" "$RUNNER_TEMP"/qector-* "$RUNNER_TEMP"/*.age
           echo "wiped: core $([ -e "$CORE" ] && echo PRESENT || echo gone), logs $([ -e "$QLOGS" ] && echo PRESENT || echo gone)"
 
   wheel:
     name: wheel-${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
     environment: core-build
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { label: windows-x64, runner: windows-latest, features: wheel_windows }
+          - { label: windows-x64, runner: windows-2022, features: wheel_windows }
           - { label: macos-arm64, runner: macos-15, features: wheel_macos }
     defaults:
       run:
@@ -158,8 +181,13 @@ jobs:
       - name: Toolchain (the core's rust-toolchain.toml), protoc, maturin
         run: |
           $Q toolchain "$QLOGS" --cwd "$CORE" -- rustup toolchain install
-          if [ "$RUNNER_OS" = "Windows" ]; then $Q protoc "$QLOGS" -- choco install -y --no-progress protoc; else $Q protoc "$QLOGS" -- brew install protobuf; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then $Q protoc "$QLOGS" -- choco install -y --no-progress protoc; else $Q protoc-mpi "$QLOGS" -- brew install protobuf open-mpi; fi
           $Q maturin "$QLOGS" -- python -m pip install "maturin>=1.15,<2.0"
+      - name: Native inputs (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $Q native-deps "$QLOGS" -- python "$CORE/scripts/ci_native_deps.py" "$RUNNER_TEMP/qnative"
+          printf '%s\n' 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
       - name: Remap build paths out of the binary
         # Registry, checkout and toolchain sysroot; build.rs redacts the values in build_info().rustflags.
         working-directory: ${{ runner.temp }}/core
@@ -170,15 +198,19 @@ jobs:
           reg = os.path.join(home, "registry", "src")
           core = os.path.normpath(os.environ["CORE"])  # Windows: D:\a\_temp/core -> D:\a\_temp\core, as rustc sees it
           sysroot = subprocess.run(["rustc", "--print", "sysroot"], check=True, capture_output=True, text=True).stdout.strip()
-          print(f"RUSTFLAGS=--remap-path-prefix={reg}=/deps --remap-path-prefix={core}=/qector --remap-path-prefix={sysroot}=/rustc")
+          # Windows: static C and C++ runtimes, because neither Windows nor CPython ships msvcp140.dll.
+          crt = " -C target-feature=+crt-static" if os.name == "nt" else ""
+          print(f"RUSTFLAGS=--remap-path-prefix={reg}=/deps --remap-path-prefix={core}=/qector --remap-path-prefix={sysroot}=/rustc{crt}")
           PY
       - name: Platform licence notices
         run: cp "$CORE/tools/wheel_notices/${{ matrix.label }}/THIRD_PARTY_NOTICES.txt" "$CORE/tools/wheel_notices/THIRD_PARTY_NOTICES.txt"
       - name: maturin build (release, stripped, cp39-abi3)
         env:
           QECTOR_WHEEL_BUILD: "1"
+          QECTOR_BUILD_STRICT: "1"
         run: |
-          export QECTOR_BUILD_GIT_SHA="$(git -C "$CORE" rev-parse HEAD)"
+          QECTOR_BUILD_GIT_SHA="$(git -C "$CORE" rev-parse HEAD)"
+          export QECTOR_BUILD_GIT_SHA
           $Q maturin-build "$QLOGS" --cwd "$CORE" -- maturin build --release --strip --locked -i python --no-default-features --features "${{ matrix.features }},pyo3/abi3-py39" --out "$QDIST"
       - name: Wheel file name and platform tag
         # The file name is public metadata (package, version, tags); nothing else is printed.
@@ -186,8 +218,8 @@ jobs:
           NAME="$(basename "$(ls "$QDIST"/*.whl)")"
           echo "wheel: $NAME"
           case "${{ matrix.label }}" in
-            macos-arm64) WANT="qector_mega-5.0.0-cp39-abi3-macosx_11_0_arm64.whl" ;;
-            windows-x64) WANT="qector_mega-5.0.0-cp39-abi3-win_amd64.whl" ;;
+            macos-arm64) WANT="qector_mega-$QVERSION-cp39-abi3-macosx_11_0_arm64.whl" ;;
+            windows-x64) WANT="qector_mega-$QVERSION-cp39-abi3-win_amd64.whl" ;;
           esac
           if [ "$NAME" != "$WANT" ]; then echo "::error::expected $WANT"; exit 1; fi
           echo "- \`wheel: $NAME\`" >> "$GITHUB_STEP_SUMMARY"
@@ -199,18 +231,34 @@ jobs:
         run: |
           WHEEL="$(ls "$QDIST"/*.whl)"
           CHECKS="$GITHUB_WORKSPACE/pub/tools/ci/wheel_checks.py"
+          WANT="python,cascade,gnn,opencl,mcp,grpc,pin,ultra_beam,fpga_host,fusion,cram_tier,online,rl,onnx_runtime,mpi,telemetry,mlir,llvm_ir,wasm"
+          if [ "$RUNNER_OS" = "Windows" ]; then WANT="$WANT,cuda,cutlass,avx512"; fi
           rc=0
           for spec in "3.9|${{ steps.py39.outputs.python-path }}" "3.11|${{ steps.py311.outputs.python-path }}" "3.13|${{ steps.py313.outputs.python-path }}"; do
             v="${spec%%|*}"; exe="${spec#*|}"; venv="$RUNNER_TEMP/qv$v"
             "$exe" -m venv "$venv"
             if [ -x "$venv/Scripts/python.exe" ]; then PY="$venv/Scripts/python.exe"; else PY="$venv/bin/python"; fi
             $Q "install-py$v" "$QLOGS" --cwd "$RUNNER_TEMP" -- "$PY" -m pip install "$WHEEL" || rc=1
-            $Q "checks-py$v" "$QLOGS" --cwd "$RUNNER_TEMP" -- "$PY" -I "$CHECKS" "python,cascade,gnn,fusion,ultra_beam,cram_tier,online,rl,mcp,grpc" || rc=1
+            $Q "checks-py$v" "$QLOGS" --cwd "$RUNNER_TEMP" -- "$PY" -I "$CHECKS" "$WANT" || rc=1
+            PYTHONUTF8=1 $Q "smoke-py$v" "$QLOGS" --cwd "$RUNNER_TEMP" -- "$PY" "$CORE/tests/smoke_wheel.py" || rc=1
           done
           exit $rc
-      - name: Keep the verified wheel for the release (tag v5.0.0 only)
+      - name: Encrypt the verified wheel for review (ci-* refs)
+        # Reached only when every check above passed. Only a holder of a key in ci-logs.age.pub can open it.
+        if: startsWith(github.ref, 'refs/heads/ci-') || startsWith(github.ref, 'refs/tags/ci-')
+        run: |
+          $Q pyrage "$RUNNER_TEMP/qlogs-meta" -- python -m pip install pyrage
+          python pub/tools/ci/seal_logs.py "$QDIST" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/review-${{ matrix.label }}.age"
+      - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
+        if: startsWith(github.ref, 'refs/heads/ci-') || startsWith(github.ref, 'refs/tags/ci-')
+        with:
+          name: review-${{ matrix.label }}-age
+          path: ${{ runner.temp }}/review-${{ matrix.label }}.age
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep the verified wheel for the release (tag v5.1.0 only)
         # Reached only when every check above passed. The file name and its SHA-256 are public metadata.
-        if: github.ref == 'refs/tags/v5.0.0'
+        if: github.ref == 'refs/tags/v5.1.0'
         run: |
           mkdir -p "$RUNNER_TEMP/qrelease"
           cp "$QDIST"/*.whl "$RUNNER_TEMP/qrelease/"
@@ -223,7 +271,7 @@ jobs:
               print(f"{digest}  {name}")
           PY
       - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
-        if: github.ref == 'refs/tags/v5.0.0'
+        if: github.ref == 'refs/tags/v5.1.0'
         with:
           name: wheel-${{ matrix.label }}
           path: ${{ runner.temp }}/qrelease/
@@ -244,15 +292,15 @@ jobs:
       - name: Wipe the core, its target directory, the wheel and the logs
         if: always()
         run: |
-          rm -rf "$CORE" "$QLOGS" "$QDIST" "$RUNNER_TEMP/qrelease" "$RUNNER_TEMP/qlogs-meta" "$RUNNER_TEMP"/qv3.* "$RUNNER_TEMP"/qector-* "$RUNNER_TEMP"/*.age
+          rm -rf "$CORE" "$QLOGS" "$QDIST" "$RUNNER_TEMP/qrelease" "$RUNNER_TEMP/qnative" "$RUNNER_TEMP/qlogs-meta" "$RUNNER_TEMP"/qv3.* "$RUNNER_TEMP"/qector-* "$RUNNER_TEMP"/*.age
           echo "wiped: core $([ -e "$CORE" ] && echo PRESENT || echo gone), wheel $([ -e "$QDIST" ] && echo PRESENT || echo gone), logs $([ -e "$QLOGS" ] && echo PRESENT || echo gone)"
 
   release:
-    # Tag v5.0.0 only, after both gates and both wheels are green, and after the owner approves the
-    # `release` environment. The draft release v5.0.0 already holds the five Linux r6 wheels (attached from
-    # the owner's machine); they are checked here against verify/SHA256SUMS-5.0.0-r6.txt before publication.
-    name: release-v5.0.0
-    if: github.ref == 'refs/tags/v5.0.0'
+    # Tag v5.1.0 only, after both gates and both wheels are green, and after the owner approves the
+    # `release` environment. The draft release v5.1.0 already holds the five Linux wheels (attached from
+    # the owner's machine); they are checked here against verify/SHA256SUMS-5.1.0.txt before publication.
+    name: release-v5.1.0
+    if: github.ref == 'refs/tags/v5.1.0'
     needs: [gates, wheel]
     runs-on: ubuntu-latest
     environment: release
@@ -276,15 +324,15 @@ jobs:
         working-directory: ${{ runner.temp }}/assets
         run: |
           set -euo pipefail
-          WIN=qector_mega-5.0.0-cp39-abi3-win_amd64.whl
-          MAC=qector_mega-5.0.0-cp39-abi3-macosx_11_0_arm64.whl
+          WIN=qector_mega-5.1.0-cp39-abi3-win_amd64.whl
+          MAC=qector_mega-5.1.0-cp39-abi3-macosx_11_0_arm64.whl
           sha256sum -c "$WIN.sha256" "$MAC.sha256"
           [ "$(ls *.whl | wc -l)" = 2 ]
-          gh release download v5.0.0 --repo "$GITHUB_REPOSITORY" --pattern '*manylinux*.whl' --dir .
-          sha256sum -c "$GITHUB_WORKSPACE/pub/verify/SHA256SUMS-5.0.0-r6.txt"
+          gh release download v5.1.0 --repo "$GITHUB_REPOSITORY" --pattern '*manylinux*.whl' --dir .
+          sha256sum -c "$GITHUB_WORKSPACE/pub/verify/SHA256SUMS-5.1.0.txt"
           [ "$(ls *.whl | wc -l)" = 7 ]
           sha256sum *.whl > SHA256SUMS
           cat SHA256SUMS
-          gh release upload v5.0.0 "$WIN" "$MAC" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
-          gh release edit v5.0.0 --repo "$GITHUB_REPOSITORY" --draft=false --latest
-          gh release view v5.0.0 --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '"draft=\(.isDraft) assets=\(.assets|length)"'
+          gh release upload v5.1.0 "$WIN" "$MAC" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit v5.1.0 --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view v5.1.0 --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '"draft=\(.isDraft) assets=\(.assets|length)"'

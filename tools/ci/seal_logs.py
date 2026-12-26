@@ -3,10 +3,10 @@
 
     seal_logs.py LOGDIR RECIPIENT_FILE OUT.age
 
-LOGDIR is packed as logs.tar.gz and encrypted with age (pyrage) to the recipient in RECIPIENT_FILE
-(tools/ci/ci-logs.age.pub: a dedicated `age1...` X25519 key; the release signing key is not used for this).
-Lines starting with `#` are comments; exactly one recipient line is required. Only the holder of the matching
-identity can read the result:
+LOGDIR is packed as logs.tar.gz and encrypted with age (pyrage) to every recipient in RECIPIENT_FILE
+(tools/ci/ci-logs.age.pub: dedicated `age1...` X25519 keys; the release signing key is not used for this).
+Lines starting with `#` are comments; at least one recipient is required, and every other line must be one.
+Only the holder of a matching identity can read the result:
 
     age -d -i ~/.config/age/qector-ci-logs.txt logs.age | tar xz
 
@@ -30,11 +30,10 @@ def main():
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         tar.add(logdir, arcname="logs")
     lines = [l.strip() for l in open(recipient, encoding="ascii") if l.strip() and not l.startswith("#")]
-    if len(lines) != 1 or not lines[0].startswith("age1"):
-        print("seal_logs: the recipient file must hold exactly one age1... recipient")
+    if not lines or not all(l.startswith("age1") for l in lines):
+        print("seal_logs: the recipient file must hold age1... recipients only, and at least one")
         return 1
-    rec = pyrage.x25519.Recipient.from_str(lines[0])
-    data = pyrage.encrypt(buf.getvalue(), [rec])
+    data = pyrage.encrypt(buf.getvalue(), [pyrage.x25519.Recipient.from_str(l) for l in lines])
     with open(out, "wb") as fh:
         fh.write(data)
     print(f"seal_logs: {os.path.basename(out)} {len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()}")

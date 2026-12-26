@@ -1,4 +1,4 @@
-# Publishes the 7 wheels of GitHub Release v5.0.0 to PyPI as qector-mega 5.0.0.
+# Publishes the 7 wheels of a GitHub Release (default v5.1.0) to PyPI as qector-mega.
 #
 # Manual dispatch only, behind the `pypi` environment (the owner approves each run). Trusted publishing (OIDC):
 # PyPI holds a pending publisher for project qector-mega, owner GuillaumeLessard, repository qector-mega,
@@ -15,7 +15,7 @@ on:
       tag:
         description: "Release tag whose wheels are published"
         required: true
-        default: "v5.0.0"
+        default: "v5.1.0"
 
 permissions:
   contents: read
@@ -49,7 +49,7 @@ jobs:
           sha256sum -c SHA256SUMS
           [ "$(ls *.whl | wc -l)" = 7 ]
           [ -z "$(ls | grep -vE '\.whl$|^SHA256SUMS$' || true)" ]
-          mv qector_mega-5.0.0-cp39-abi3-win_amd64.whl ../first/
+          mv "qector_mega-${TAG#v}-cp39-abi3-win_amd64.whl" ../first/
           mv *.whl ../rest/
           cd ..
           ls first rest
