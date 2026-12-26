@@ -1,10 +1,8 @@
 # Builds and tests the PRIVATE core (qector-mega-core, at the commit core.lock names) on Windows x64 and
-# macOS arm64, on this public repository's runners. Manual dispatch, `ci-*` branches and tags, and the tag `v5.1.0`.
-# On a manual run or a `ci-*` ref nothing is published. On a `ci-*` ref a wheel that passed every check is
-# kept for review, encrypted (see below). On the tag `v5.1.0` only, each wheel that passed every check is
-# kept as an artifact, and the job `release` (environment `release`: the owner approves it) attaches the twelve
-# wheels and the combined SHA256SUMS to the draft GitHub Release v5.1.0, which already holds the six Linux
-# wheels, and publishes it. No source file, no sdist.
+# macOS arm64, on this public repository's runners. Manual dispatch, `ci-*` branches and tags. Nothing is published.
+# On a `ci-*` ref a wheel that passed every check is kept for review, encrypted (see below). The release files are
+# those reviewed wheels themselves (verify/SHA256SUMS-5.1.0.txt), so a release tag starts no build here: a second
+# build would give other files than the ones that were tested. No source file, no sdist.
 #
 # Feature sets: Windows has every feature of the Linux wheel; macOS has all but cuda, cutlass (no NVIDIA
 # driver exists for macOS) and avx512 (x86 only). windows-2022: CUDA 12.9 accepts Visual Studio 2022 and
@@ -37,7 +35,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: ["ci-*"]
-    tags: ["ci-*", "v5.1.0"]
+    tags: ["ci-*"]
 
 permissions:
   contents: read
@@ -272,27 +270,6 @@ jobs:
           path: ${{ runner.temp }}/review-${{ matrix.label }}-${{ matrix.wheel }}.age
           if-no-files-found: error
           retention-days: 7
-      - name: Keep the verified wheel for the release (tag v5.1.0 only)
-        # Reached only when every check above passed. The file name and its SHA-256 are public metadata.
-        if: github.ref == 'refs/tags/v5.1.0'
-        run: |
-          mkdir -p "$RUNNER_TEMP/qrelease"
-          cp "$QDIST"/*.whl "$RUNNER_TEMP/qrelease/"
-          cd "$RUNNER_TEMP/qrelease"
-          python - <<'PY'
-          import glob, hashlib
-          for name in sorted(glob.glob("*.whl")):
-              digest = hashlib.sha256(open(name, "rb").read()).hexdigest()
-              open(name + ".sha256", "w", newline="\n").write(f"{digest}  {name}\n")
-              print(f"{digest}  {name}")
-          PY
-      - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
-        if: github.ref == 'refs/tags/v5.1.0'
-        with:
-          name: wheel-${{ matrix.label }}-${{ matrix.wheel }}
-          path: ${{ runner.temp }}/qrelease/
-          if-no-files-found: error
-          retention-days: 7
       - name: Seal the logs (failure only)
         if: failure()
         run: |
@@ -310,47 +287,3 @@ jobs:
         run: |
           rm -rf "$CORE" "$QLOGS" "$QDIST" "$RUNNER_TEMP/qrelease" "$RUNNER_TEMP/qnative" "$RUNNER_TEMP/qlogs-meta" "$RUNNER_TEMP"/qv3.* "$RUNNER_TEMP"/qector-* "$RUNNER_TEMP"/*.age
           echo "wiped: core $([ -e "$CORE" ] && echo PRESENT || echo gone), wheel $([ -e "$QDIST" ] && echo PRESENT || echo gone), logs $([ -e "$QLOGS" ] && echo PRESENT || echo gone)"
-
-  release:
-    # Tag v5.1.0 only, after both gates and all twelve wheels are green, and after the owner approves the
-    # `release` environment. The draft release v5.1.0 already holds the six Linux wheels (attached from
-    # the owner's machine); they are checked here against verify/SHA256SUMS-5.1.0.txt before publication.
-    name: release-v5.1.0
-    if: github.ref == 'refs/tags/v5.1.0'
-    needs: [gates, wheel]
-    runs-on: ubuntu-latest
-    environment: release
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332  # v4.1.7
-        with:
-          path: pub
-          persist-credentials: false
-      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16  # v4.1.8
-        with:
-          pattern: wheel-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/assets
-      - name: Check the eighteen wheels, write SHA256SUMS, attach, publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        working-directory: ${{ runner.temp }}/assets
-        run: |
-          set -euo pipefail
-          TAGS="cp39-cp39 cp310-cp310 cp311-cp311 cp312-cp312 cp313-cp313 cp39-abi3"
-          BUILT=()
-          for tag in $TAGS; do for plat in win_amd64 macosx_11_0_arm64; do BUILT+=("qector_mega-5.1.0-$tag-$plat.whl"); done; done
-          sha256sum -c "${BUILT[@]/%/.sha256}"
-          [ "$(ls *.whl | wc -l)" = 12 ]
-          gh release download v5.1.0 --repo "$GITHUB_REPOSITORY" --pattern '*manylinux*.whl' --dir .
-          sha256sum -c "$GITHUB_WORKSPACE/pub/verify/SHA256SUMS-5.1.0.txt"
-          for tag in $TAGS; do ls "qector_mega-5.1.0-$tag-"*manylinux*_x86_64.whl; done
-          [ "$(ls *.whl | wc -l)" = 18 ]
-          sha256sum *.whl > SHA256SUMS
-          cat SHA256SUMS
-          gh release upload v5.1.0 "${BUILT[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
-          gh release edit v5.1.0 --repo "$GITHUB_REPOSITORY" --draft=false --latest
-          gh release view v5.1.0 --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '"draft=\(.isDraft) assets=\(.assets|length)"'
