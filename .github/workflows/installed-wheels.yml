@@ -1,0 +1,112 @@
+# Installs the FINAL Windows x64 and macOS arm64 wheels the way a customer does, each on a fresh machine, and runs
+# black-box tests on them. It builds nothing and publishes nothing. `ci-installed-*` branches only.
+#
+# tools/ci/installed-wheels.json names the build run (core-multios.yml) and the SHA-256 of each wheel: the test refuses
+# any other file, so what is tested is byte for byte what would be released. These machines never had the build tools of
+# the wheel (no MS-MPI, protoc, CUDA or CUTLASS installed by a build job); hosted images do carry other developer tools.
+#
+# The test scripts live in the private core (scripts/installed, at the commit tools/ci/tests.lock names) and are fetched
+# as core-multios.yml fetches the core. This log is public: it shows step names and counts. The wheels arrive encrypted
+# (tools/ci/transfer.py); the detailed results leave encrypted to the keys in tools/ci/ci-logs.age.pub, for 7 days.
+# No licence is configured: Community tier. No runner has an NVIDIA GPU, so no CUDA result comes from here.
+name: installed-wheels
+
+on:
+  push:
+    branches: ["ci-installed-*"]
+
+permissions:
+  contents: read
+  actions: read  # download the encrypted wheels of the build run
+
+concurrency:
+  group: installed-wheels-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installed:
+    name: installed-${{ matrix.label }}-${{ matrix.case }}
+    runs-on: ${{ matrix.runner }}
+    environment: core-build
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [windows-x64, macos-arm64]
+        case: [cp39, cp310, cp311, cp312, cp313, abi3-on-3.9, abi3-on-3.13, abi3-on-3.14]
+        include:
+          - { label: windows-x64, runner: windows-2022 }
+          - { label: macos-arm64, runner: macos-15 }
+          - { case: cp39, wheel: cp39, python: "3.9" }
+          - { case: cp310, wheel: cp310, python: "3.10" }
+          - { case: cp311, wheel: cp311, python: "3.11" }
+          - { case: cp312, wheel: cp312, python: "3.12" }
+          - { case: cp313, wheel: cp313, python: "3.13" }
+          - { case: abi3-on-3.9, wheel: abi3, python: "3.9" }
+          - { case: abi3-on-3.13, wheel: abi3, python: "3.13" }
+          - { case: abi3-on-3.14, wheel: abi3, python: "3.14" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332  # v4.1.7
+        with:
+          path: pub
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        id: target
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.13"
+      - name: Paths
+        run: |
+          echo "CORE=$RUNNER_TEMP/core" >> "$GITHUB_ENV"
+          echo "QLOGS=$RUNNER_TEMP/qlogs" >> "$GITHUB_ENV"
+          echo "QIN=$RUNNER_TEMP/qin" >> "$GITHUB_ENV"
+          echo "QOUT=$RUNNER_TEMP/qout" >> "$GITHUB_ENV"
+          echo "Q=python $GITHUB_WORKSPACE/pub/tools/ci/quiet.py" >> "$GITHUB_ENV"
+      - name: Fetch the test scripts at tests.lock
+        env:
+          CORE_DEPLOY_KEY: ${{ secrets.CORE_DEPLOY_KEY }}
+        run: python pub/tools/ci/fetch_core.py pub/tools/ci/tests.lock "$CORE" "$QLOGS"
+      - name: Fetch the encrypted wheel of the build run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          RUN="$(python -c "import json; print(json.load(open('pub/tools/ci/installed-wheels.json'))['run_id'])")"
+          echo "BUILD_RUN=$RUN" >> "$GITHUB_ENV"
+          gh run download "$RUN" --name "transfer-${{ matrix.label }}-${{ matrix.wheel }}-age" --dir "$QIN"
+          $Q pyrage "$QLOGS" -- python -m pip install pyrage
+      - name: Open it
+        env:
+          CORE_DEPLOY_KEY: ${{ secrets.CORE_DEPLOY_KEY }}
+        run: python pub/tools/ci/transfer.py open "$QIN/transfer-${{ matrix.label }}-${{ matrix.wheel }}.age" "$BUILD_RUN" "$QIN/wheel"
+      - name: Install the wheel in a clean environment and run every test
+        # The driver checks the SHA-256 before it installs anything. No secret is in the environment of this step.
+        run: |
+          SHA="$(python -c "import json; print(json.load(open('pub/tools/ci/installed-wheels.json'))['wheels']['${{ matrix.label }}-${{ matrix.wheel }}'])")"
+          rc=0
+          $Q installed "$QLOGS" -- python "$CORE/scripts/installed/run_installed.py" "$(ls "$QIN"/wheel/*.whl)" "$SHA" "$QOUT" --python "${{ steps.target.outputs.python-path }}" || rc=$?
+          python pub/tools/ci/installed_summary.py "$QOUT/summary.json"
+          exit $rc
+      - name: Encrypt the detailed results
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/qres"
+          for f in "$QOUT"/*.json "$QOUT"/*.log "$QOUT"/checks "$QLOGS"; do if [ -e "$f" ]; then cp -R "$f" "$RUNNER_TEMP/qres/"; fi; done
+          python pub/tools/ci/seal_logs.py "$RUNNER_TEMP/qres" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/installed.age"
+      - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
+        if: always()
+        with:
+          name: installed-${{ matrix.label }}-${{ matrix.case }}-age
+          path: ${{ runner.temp }}/installed.age
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Wipe the scripts, the wheel and the results
+        if: always()
+        run: |
+          rm -rf "${CORE:?}" "${QLOGS:?}" "${QIN:?}" "${QOUT:?}" "${RUNNER_TEMP:?}/qres" "${RUNNER_TEMP:?}"/qector-* "${RUNNER_TEMP:?}"/*.age
+          echo "wiped: core $([ -e "$CORE" ] && echo PRESENT || echo gone), wheel $([ -e "$QIN" ] && echo PRESENT || echo gone), results $([ -e "$QOUT" ] && echo PRESENT || echo gone)"

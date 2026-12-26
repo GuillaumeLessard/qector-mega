@@ -34,7 +34,7 @@ name: core-multios
 on:
   workflow_dispatch: {}
   push:
-    branches: ["ci-*"]
+    branches: ["ci-*", "!ci-installed-*"]  # ci-installed-*: installed-wheels.yml tests wheels this workflow built
     tags: ["ci-*"]
 
 permissions:
@@ -263,6 +263,18 @@ jobs:
         run: |
           $Q pyrage "$RUNNER_TEMP/qlogs-meta" -- python -m pip install pyrage
           python pub/tools/ci/seal_logs.py "$QDIST" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/review-${{ matrix.label }}-${{ matrix.wheel }}.age"
+      - name: Encrypt the same wheel for installed-wheels.yml (ci-* refs)
+        if: startsWith(github.ref, 'refs/heads/ci-') || startsWith(github.ref, 'refs/tags/ci-')
+        env:
+          CORE_DEPLOY_KEY: ${{ secrets.CORE_DEPLOY_KEY }}
+        run: python pub/tools/ci/transfer.py seal "$QDIST" "$GITHUB_RUN_ID" "$RUNNER_TEMP/transfer-${{ matrix.label }}-${{ matrix.wheel }}.age"
+      - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
+        if: startsWith(github.ref, 'refs/heads/ci-') || startsWith(github.ref, 'refs/tags/ci-')
+        with:
+          name: transfer-${{ matrix.label }}-${{ matrix.wheel }}-age
+          path: ${{ runner.temp }}/transfer-${{ matrix.label }}-${{ matrix.wheel }}.age
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
         if: startsWith(github.ref, 'refs/heads/ci-') || startsWith(github.ref, 'refs/tags/ci-')
         with:
