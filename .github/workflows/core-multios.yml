@@ -10,7 +10,8 @@
 # driver exists for macOS) and avx512 (x86 only). windows-2022: CUDA 12.9 accepts Visual Studio 2022 and
 # refuses the newer one of windows-latest. The core's scripts/ci_native_deps.py installs NVIDIA's compiler,
 # CUTLASS and MS-MPI, each pinned by SHA-256 or commit. No runner has an NVIDIA GPU: those paths are compiled,
-# linked and checked for a typed refusal here, not executed.
+# linked and checked for a typed refusal here, not executed. The OpenCL kernels are compiled in on both systems
+# too, and are not known to run on either hosted runner (no usable OpenCL device).
 #
 # This log is public. Every git, cargo, maturin, pip and check command runs through tools/ci/quiet.py, which
 # writes all of its output to a file and prints only the step name, its exit code and summed test counts:
@@ -58,6 +59,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     environment: core-build
     timeout-minutes: 120
+    env:
+      QECTOR_BUILD_STRICT: "1"  # test the native parts themselves, never their fallback
     strategy:
       fail-fast: false
       matrix:
@@ -111,11 +114,13 @@ jobs:
         run: $Q test-lib "$QLOGS" --cwd "$CORE" -- cargo test --locked --no-fail-fast --lib --no-default-features --features ${{ matrix.features }}
       - name: integration tests
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        env:
+          QECTOR_REQUIRE_MPI: ${{ runner.os == 'Windows' && '1' || '' }}  # MS-MPI is installed there: no skip
         run: $Q test-integration "$QLOGS" --cwd "$CORE" -- cargo test --locked --no-fail-fast --test '*' --no-default-features --features ${{ matrix.features }}
       - name: doc tests
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        # cargo hands build.rs's link arguments to every target except doc tests, so on Windows the delay-loading
-        # of OpenCL.dll and msmpi.dll (build.rs) is repeated here; link.exe takes "-" for "/", which Git Bash rewrites.
+        # Repeats build.rs's Windows link arguments (delay-loading of OpenCL.dll and msmpi.dll), which cargo also
+        # passes to doc tests; link.exe takes "-" for "/", which Git Bash rewrites.
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then export RUSTDOCFLAGS="-C link-arg=-DELAYLOAD:OpenCL.dll -C link-arg=-DELAYLOAD:msmpi.dll -C link-arg=-NODEFAULTLIB:LIBCMT -C link-arg=delayimp.lib"; fi
           $Q test-doc "$QLOGS" --cwd "$CORE" -- cargo test --locked --no-fail-fast --doc --no-default-features --features ${{ matrix.features }}

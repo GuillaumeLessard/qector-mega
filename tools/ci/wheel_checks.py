@@ -4,7 +4,7 @@
     python -I wheel_checks.py FEATURE[,FEATURE...]
 
 Run from a clean venv outside any checkout. Checks: the native extension loads; build_info() reports the
-package version and exactly the listed features; the build paths are redacted from build_info()["rustflags"];
+package version and exactly the listed features; the build paths are redacted from build_info()["rustflags"]; the CUTLASS shim is linked where `cutlass` is listed;
 each GPU class exists and, without its device, says so and refuses to construct with a RuntimeError; 200 random syndromes of a 5-qubit repetition code decode with H c = s (Union-Find);
 BP-OSD constructs; a wrong-length syndrome raises the typed LengthMismatchError; the licence tier is community.
 Prints one PASS line (versions and counts only). Exit 0 on success, 1 on the first failed check.
@@ -23,6 +23,8 @@ def main():
     got = set(info["features"])
     assert got == want, f"missing features {sorted(want - got)}, unexpected {sorted(got - want)}"
     assert "<redacted>" in info["rustflags"], "build paths are not redacted from rustflags"
+    if "cutlass" in want:
+        assert qm.cutlass_kernel_linked() is True, "the CUTLASS shim is not in this wheel"
     c2q = [[0, 1], [1, 2], [2, 3], [3, 4]]
     rng = np.random.default_rng(1)
     dec = qm.FastUnionFindDecoder(c2q, n_qubits=5)
