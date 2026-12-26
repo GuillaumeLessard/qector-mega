@@ -1,4 +1,4 @@
-# Publishes the 7 wheels of a GitHub Release (default v5.1.0) to PyPI as qector-mega.
+# Publishes the 18 wheels of a GitHub Release (default v5.1.0) to PyPI as qector-mega.
 #
 # Manual dispatch only, behind the `pypi` environment (the owner approves each run). Trusted publishing (OIDC):
 # PyPI holds a pending publisher for project qector-mega, owner GuillaumeLessard, repository qector-mega,
@@ -6,7 +6,7 @@
 #
 # The job uploads the release assets as they are (it builds nothing): each wheel is checked against the release's
 # SHA256SUMS first, and no sdist exists. The Windows wheel goes first because PyPI takes the project page text from
-# the first file of a release, and that wheel carries the PyPI README; the other six follow.
+# the first file of a release, and that wheel carries the PyPI README; the other seventeen follow.
 name: pypi
 
 on:
@@ -47,7 +47,7 @@ jobs:
           gh release download "$TAG" --pattern '*.whl' --pattern SHA256SUMS --dir all
           cd all
           sha256sum -c SHA256SUMS
-          [ "$(ls *.whl | wc -l)" = 7 ]
+          [ "$(ls *.whl | wc -l)" = 18 ]
           [ -z "$(ls | grep -vE '\.whl$|^SHA256SUMS$' || true)" ]
           mv "qector_mega-${TAG#v}-cp39-abi3-win_amd64.whl" ../first/
           mv *.whl ../rest/
@@ -57,7 +57,7 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
         with:
           packages-dir: first/
-      - name: Upload the other six wheels
+      - name: Upload the other seventeen wheels
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
         with:
           packages-dir: rest/

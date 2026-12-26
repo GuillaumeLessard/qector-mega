@@ -2,8 +2,8 @@
 # macOS arm64, on this public repository's runners. Manual dispatch, `ci-*` branches and tags, and the tag `v5.1.0`.
 # On a manual run or a `ci-*` ref nothing is published. On a `ci-*` ref a wheel that passed every check is
 # kept for review, encrypted (see below). On the tag `v5.1.0` only, each wheel that passed every check is
-# kept as an artifact, and the job `release` (environment `release`: the owner approves it) attaches the two
-# wheels and the combined SHA256SUMS to the draft GitHub Release v5.1.0, which already holds the five Linux
+# kept as an artifact, and the job `release` (environment `release`: the owner approves it) attaches the twelve
+# wheels and the combined SHA256SUMS to the draft GitHub Release v5.1.0, which already holds the six Linux
 # wheels, and publishes it. No source file, no sdist.
 #
 # Feature sets: Windows has every feature of the Linux wheel; macOS has all but cuda, cutlass (no NVIDIA
@@ -25,10 +25,11 @@
 # checkout must match core.lock: commit, tree and the SHA-256 of `git archive --format=tar <commit>`.
 #
 # gates: clippy -D warnings, lib / integration / doc tests on the platform's wheel aggregate (Python 3.13).
-# wheel: one cp39-abi3 release wheel (PyO3 abi3-py39) with the platform's licence notices and the build paths
-# remapped; the wheel's name and platform tag; verify_wheel_matrix.py --abi3 (gate 8: linked libraries and
-# minimum OS; gate 11: PEP 639 metadata); tools/ci/wheel_static.py (leaks,
-# notices vs SBOM); then the same wheel installed in clean venvs of CPython 3.9, 3.11 and 3.13 and checked by
+# wheel: six release wheels per system, one job each: CPython 3.9, 3.10, 3.11, 3.12 and 3.13, and one cp39-abi3
+# wheel (PyO3 abi3-py39, the stable ABI) for 3.14 and later. Each has the platform's licence notices and the build
+# paths remapped, and passes: its name and platform tag; verify_wheel_matrix.py (gate 8: linked libraries and
+# minimum OS; gate 11: PEP 639 metadata); tools/ci/wheel_static.py (leaks, notices vs SBOM); then the same wheel
+# installed in a clean venv of its own CPython (the abi3 wheel: 3.9, 3.13 and 3.14) and checked by
 # tools/ci/wheel_checks.py and by the core's wheel smoke suite (Community tier). Actions: GitHub-owned only, pinned by commit.
 name: core-multios
 
@@ -143,16 +144,24 @@ jobs:
           echo "wiped: core $([ -e "$CORE" ] && echo PRESENT || echo gone), logs $([ -e "$QLOGS" ] && echo PRESENT || echo gone)"
 
   wheel:
-    name: wheel-${{ matrix.label }}
+    name: wheel-${{ matrix.label }}-${{ matrix.wheel }}
     runs-on: ${{ matrix.runner }}
     environment: core-build
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
+        label: [windows-x64, macos-arm64]
+        wheel: [cp39, cp310, cp311, cp312, cp313, abi3]
         include:
-          - { label: windows-x64, runner: windows-2022, features: wheel_windows }
-          - { label: macos-arm64, runner: macos-15, features: wheel_macos }
+          - { label: windows-x64, runner: windows-2022, features: wheel_windows, platform: win_amd64 }
+          - { label: macos-arm64, runner: macos-15, features: wheel_macos, platform: macosx_11_0_arm64 }
+          - { wheel: cp39, python: "3.9", tag: cp39-cp39 }
+          - { wheel: cp310, python: "3.10", tag: cp310-cp310 }
+          - { wheel: cp311, python: "3.11", tag: cp311-cp311 }
+          - { wheel: cp312, python: "3.12", tag: cp312-cp312 }
+          - { wheel: cp313, python: "3.13", tag: cp313-cp313 }
+          - { wheel: abi3, python: "3.9", tag: cp39-abi3 }
     defaults:
       run:
         shell: bash
@@ -162,13 +171,14 @@ jobs:
           path: pub
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
-        id: py39
+        id: target
         with:
-          python-version: "3.9"
+          python-version: ${{ matrix.python }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
-        id: py311
+        id: py314
+        if: matrix.wheel == 'abi3'
         with:
-          python-version: "3.11"
+          python-version: "3.14"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         id: py313
         with:
@@ -209,37 +219,38 @@ jobs:
           PY
       - name: Platform licence notices
         run: cp "$CORE/tools/wheel_notices/${{ matrix.label }}/THIRD_PARTY_NOTICES.txt" "$CORE/tools/wheel_notices/THIRD_PARTY_NOTICES.txt"
-      - name: maturin build (release, stripped, cp39-abi3)
+      - name: maturin build (release, stripped)
         env:
           QECTOR_WHEEL_BUILD: "1"
           QECTOR_BUILD_STRICT: "1"
+          TARGET_PYTHON: ${{ steps.target.outputs.python-path }}
+          WHEEL_FEATURES: ${{ matrix.features }}${{ matrix.wheel == 'abi3' && ',pyo3/abi3-py39' || '' }}
         run: |
           QECTOR_BUILD_GIT_SHA="$(git -C "$CORE" rev-parse HEAD)"
           export QECTOR_BUILD_GIT_SHA
-          $Q maturin-build "$QLOGS" --cwd "$CORE" -- maturin build --release --strip --locked -i python --no-default-features --features "${{ matrix.features }},pyo3/abi3-py39" --out "$QDIST"
+          $Q maturin-build "$QLOGS" --cwd "$CORE" -- maturin build --release --strip --locked -i "$TARGET_PYTHON" --no-default-features --features "$WHEEL_FEATURES" --out "$QDIST"
       - name: Wheel file name and platform tag
         # The file name is public metadata (package, version, tags); nothing else is printed.
         run: |
           NAME="$(basename "$(ls "$QDIST"/*.whl)")"
           echo "wheel: $NAME"
-          case "${{ matrix.label }}" in
-            macos-arm64) WANT="qector_mega-$QVERSION-cp39-abi3-macosx_11_0_arm64.whl" ;;
-            windows-x64) WANT="qector_mega-$QVERSION-cp39-abi3-win_amd64.whl" ;;
-          esac
+          WANT="qector_mega-$QVERSION-${{ matrix.tag }}-${{ matrix.platform }}.whl"
           if [ "$NAME" != "$WANT" ]; then echo "::error::expected $WANT"; exit 1; fi
           echo "- \`wheel: $NAME\`" >> "$GITHUB_STEP_SUMMARY"
-      - name: verify_wheel_matrix.py --abi3 (incl. gates 8 and 11)
-        run: $Q verify-wheel-matrix "$QLOGS" --cwd "$CORE" -- python scripts/verify_wheel_matrix.py --dist "$QDIST" --python-version 3.9 --abi3
+      - name: verify_wheel_matrix.py (incl. gates 8 and 11)
+        run: $Q verify-wheel-matrix "$QLOGS" --cwd "$CORE" -- python scripts/verify_wheel_matrix.py --dist "$QDIST" --python-version ${{ matrix.python }} ${{ matrix.wheel == 'abi3' && '--abi3' || '' }}
       - name: Leaks, payload, licence notices vs SBOM
         run: $Q wheel-static "$QLOGS" -- python pub/tools/ci/wheel_static.py "$(ls "$QDIST"/*.whl)" "$CORE" ${{ matrix.label }}
-      - name: Install in clean venvs and check (CPython 3.9, 3.11, 3.13; Community tier)
+      - name: Install in clean venvs and check (its own CPython; abi3 on 3.9, 3.13 and 3.14; Community tier)
         run: |
           WHEEL="$(ls "$QDIST"/*.whl)"
           CHECKS="$GITHUB_WORKSPACE/pub/tools/ci/wheel_checks.py"
           WANT="python,cascade,gnn,opencl,mcp,grpc,pin,ultra_beam,fpga_host,fusion,cram_tier,online,rl,onnx_runtime,mpi,telemetry,mlir,llvm_ir,wasm"
           if [ "$RUNNER_OS" = "Windows" ]; then WANT="$WANT,cuda,cutlass,avx512"; fi
           rc=0
-          for spec in "3.9|${{ steps.py39.outputs.python-path }}" "3.11|${{ steps.py311.outputs.python-path }}" "3.13|${{ steps.py313.outputs.python-path }}"; do
+          specs=("${{ matrix.python }}|${{ steps.target.outputs.python-path }}")
+          if [ "${{ matrix.wheel }}" = abi3 ]; then specs+=("3.13|${{ steps.py313.outputs.python-path }}" "3.14|${{ steps.py314.outputs.python-path }}"); fi
+          for spec in "${specs[@]}"; do
             v="${spec%%|*}"; exe="${spec#*|}"; venv="$RUNNER_TEMP/qv$v"
             "$exe" -m venv "$venv"
             if [ -x "$venv/Scripts/python.exe" ]; then PY="$venv/Scripts/python.exe"; else PY="$venv/bin/python"; fi
@@ -253,12 +264,12 @@ jobs:
         if: startsWith(github.ref, 'refs/heads/ci-') || startsWith(github.ref, 'refs/tags/ci-')
         run: |
           $Q pyrage "$RUNNER_TEMP/qlogs-meta" -- python -m pip install pyrage
-          python pub/tools/ci/seal_logs.py "$QDIST" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/review-${{ matrix.label }}.age"
+          python pub/tools/ci/seal_logs.py "$QDIST" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/review-${{ matrix.label }}-${{ matrix.wheel }}.age"
       - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
         if: startsWith(github.ref, 'refs/heads/ci-') || startsWith(github.ref, 'refs/tags/ci-')
         with:
-          name: review-${{ matrix.label }}-age
-          path: ${{ runner.temp }}/review-${{ matrix.label }}.age
+          name: review-${{ matrix.label }}-${{ matrix.wheel }}-age
+          path: ${{ runner.temp }}/review-${{ matrix.label }}-${{ matrix.wheel }}.age
           if-no-files-found: error
           retention-days: 7
       - name: Keep the verified wheel for the release (tag v5.1.0 only)
@@ -278,7 +289,7 @@ jobs:
       - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
         if: github.ref == 'refs/tags/v5.1.0'
         with:
-          name: wheel-${{ matrix.label }}
+          name: wheel-${{ matrix.label }}-${{ matrix.wheel }}
           path: ${{ runner.temp }}/qrelease/
           if-no-files-found: error
           retention-days: 7
@@ -286,12 +297,12 @@ jobs:
         if: failure()
         run: |
           $Q pyrage "$RUNNER_TEMP/qlogs-meta" -- python -m pip install pyrage
-          python pub/tools/ci/seal_logs.py "$QLOGS" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/wheel-${{ matrix.label }}.age"
+          python pub/tools/ci/seal_logs.py "$QLOGS" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/wheel-${{ matrix.label }}-${{ matrix.wheel }}.age"
       - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
         if: failure()
         with:
-          name: wheel-${{ matrix.label }}-logs-age
-          path: ${{ runner.temp }}/wheel-${{ matrix.label }}.age
+          name: wheel-${{ matrix.label }}-${{ matrix.wheel }}-logs-age
+          path: ${{ runner.temp }}/wheel-${{ matrix.label }}-${{ matrix.wheel }}.age
           if-no-files-found: ignore
           retention-days: 7
       - name: Wipe the core, its target directory, the wheel and the logs
@@ -301,8 +312,8 @@ jobs:
           echo "wiped: core $([ -e "$CORE" ] && echo PRESENT || echo gone), wheel $([ -e "$QDIST" ] && echo PRESENT || echo gone), logs $([ -e "$QLOGS" ] && echo PRESENT || echo gone)"
 
   release:
-    # Tag v5.1.0 only, after both gates and both wheels are green, and after the owner approves the
-    # `release` environment. The draft release v5.1.0 already holds the five Linux wheels (attached from
+    # Tag v5.1.0 only, after both gates and all twelve wheels are green, and after the owner approves the
+    # `release` environment. The draft release v5.1.0 already holds the six Linux wheels (attached from
     # the owner's machine); they are checked here against verify/SHA256SUMS-5.1.0.txt before publication.
     name: release-v5.1.0
     if: github.ref == 'refs/tags/v5.1.0'
@@ -322,22 +333,24 @@ jobs:
           pattern: wheel-*
           merge-multiple: true
           path: ${{ runner.temp }}/assets
-      - name: Check the seven wheels, write SHA256SUMS, attach, publish
+      - name: Check the eighteen wheels, write SHA256SUMS, attach, publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         working-directory: ${{ runner.temp }}/assets
         run: |
           set -euo pipefail
-          WIN=qector_mega-5.1.0-cp39-abi3-win_amd64.whl
-          MAC=qector_mega-5.1.0-cp39-abi3-macosx_11_0_arm64.whl
-          sha256sum -c "$WIN.sha256" "$MAC.sha256"
-          [ "$(ls *.whl | wc -l)" = 2 ]
+          TAGS="cp39-cp39 cp310-cp310 cp311-cp311 cp312-cp312 cp313-cp313 cp39-abi3"
+          BUILT=()
+          for tag in $TAGS; do for plat in win_amd64 macosx_11_0_arm64; do BUILT+=("qector_mega-5.1.0-$tag-$plat.whl"); done; done
+          sha256sum -c "${BUILT[@]/%/.sha256}"
+          [ "$(ls *.whl | wc -l)" = 12 ]
           gh release download v5.1.0 --repo "$GITHUB_REPOSITORY" --pattern '*manylinux*.whl' --dir .
           sha256sum -c "$GITHUB_WORKSPACE/pub/verify/SHA256SUMS-5.1.0.txt"
-          [ "$(ls *.whl | wc -l)" = 7 ]
+          for tag in $TAGS; do ls "qector_mega-5.1.0-$tag-"*manylinux*_x86_64.whl; done
+          [ "$(ls *.whl | wc -l)" = 18 ]
           sha256sum *.whl > SHA256SUMS
           cat SHA256SUMS
-          gh release upload v5.1.0 "$WIN" "$MAC" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload v5.1.0 "${BUILT[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit v5.1.0 --repo "$GITHUB_REPOSITORY" --draft=false --latest
           gh release view v5.1.0 --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '"draft=\(.isDraft) assets=\(.assets|length)"'
