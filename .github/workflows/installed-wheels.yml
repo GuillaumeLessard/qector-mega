@@ -20,23 +20,34 @@ permissions:
   actions: read  # download the encrypted wheels of the build run
 
 concurrency:
-  group: installed-wheels-${{ github.ref }}
-  cancel-in-progress: true
+  group: installed-wheels-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
+  plan:  # which platforms this push tests: `labels` in tools/ci/installed-wheels.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      labels: ${{ steps.read.outputs.labels }}
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332  # v4.1.7
+        with:
+          persist-credentials: false
+      - id: read
+        run: echo "labels=$(python3 -c "import json; print(json.dumps(json.load(open('tools/ci/installed-wheels.json'))['labels']))")" >> "$GITHUB_OUTPUT"
+
   installed:
+    needs: plan
     name: installed-${{ matrix.label }}-${{ matrix.case }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.label == 'macos-arm64' && 'macos-15' || 'windows-2022' }}
     environment: core-build
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        label: [windows-x64, macos-arm64]
+        label: ${{ fromJSON(needs.plan.outputs.labels) }}
         case: [cp39, cp310, cp311, cp312, cp313, abi3-on-3.9, abi3-on-3.13, abi3-on-3.14]
         include:
-          - { label: windows-x64, runner: windows-2022 }
-          - { label: macos-arm64, runner: macos-15 }
           - { case: cp39, wheel: cp39, python: "3.9" }
           - { case: cp310, wheel: cp310, python: "3.10" }
           - { case: cp311, wheel: cp311, python: "3.11" }

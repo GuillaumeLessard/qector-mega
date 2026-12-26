@@ -1,0 +1,14 @@
+{
+  "run_id": "52000438498",
+  "labels": [
+    "windows-x64"
+  ],
+  "wheels": {
+    "windows-x64-abi3": "e404bbf7ac4c1a4ea4549923608470b79cdfe58c118dfe235d81a19c2514f629",
+    "windows-x64-cp310": "706ce5e7fcd3e4c02e383e5e529befa8e56ce1bc0dd2dd3f0a7a2a078171ef22",
+    "windows-x64-cp311": "ff91147abd14079a4b77a81a64b29d3d9b6933475ae45c47402abcdde9ff5ceb",
+    "windows-x64-cp312": "e6e1bf635fa7cf20f4dc0d79b59c609459a694a5267ceae8d8e1454b9d3b09f0",
+    "windows-x64-cp313": "f273b6640df3b8495b10b8b9781b0040f96f9308c698e179b9b33748257b47ab",
+    "windows-x64-cp39": "a5c70cbf9f42b166459ea8bc3a120ebebf5485e113020fa925e35345b7a6f2b4"
+  }
+}
