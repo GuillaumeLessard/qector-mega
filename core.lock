@@ -3,8 +3,8 @@
 # `git archive --format=tar <commit>` equals `archive_sha256`.
 schema = 1
 core_repository = "qector-mega-core"
-commit = "aef79a4b2c7caf9aee6cd1ce5dcd0296cb93ca11"
-tree = "37a1b6689bf519c3ce91ea87f3ecc1ef0cf49326"
-archive_sha256 = "4c7e901678633f43fac22100be733ca4fee66965b3dd7a008c48fc6d06062bd0"
+commit = "1adffcfd4c83a2e434f47bfe325bea79c8f3155d"
+tree = "9da3ffa8ede99f6bcf1868e9f316a6e338c4e1c2"
+archive_sha256 = "9eab03290fe13124d3ba76fb860407f53bf413c063b9f6a11afdd12ea9e688cc"
 package_version = "5.1.0"
-library_commit = "aef79a4b2c7caf9aee6cd1ce5dcd0296cb93ca11"
+library_commit = "1adffcfd4c83a2e434f47bfe325bea79c8f3155d"

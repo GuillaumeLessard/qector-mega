@@ -1,7 +1,7 @@
 # The commit of the private core that holds the black-box test scripts (scripts/installed) of installed-wheels.yml.
-# Same three checks as core.lock (tools/ci/fetch_core.py). It is the core.lock commit plus test scripts only.
+# Same three checks as core.lock (tools/ci/fetch_core.py). Here it is the core.lock commit itself.
 schema = 1
 core_repository = "qector-mega-core"
-commit = "65372f67da5d666774315edfb866e4273f1b63ae"
-tree = "3f161e509820d406d4eb656a7221a992e6cf462a"
-archive_sha256 = "1c6cb81b29f7f10c79fbd66cccb9a08ee0e9887380281da6f67b84c612ff2820"
+commit = "1adffcfd4c83a2e434f47bfe325bea79c8f3155d"
+tree = "9da3ffa8ede99f6bcf1868e9f316a6e338c4e1c2"
+archive_sha256 = "9eab03290fe13124d3ba76fb860407f53bf413c063b9f6a11afdd12ea9e688cc"
