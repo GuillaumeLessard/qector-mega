@@ -1,9 +1,15 @@
 {
   "run_id": "52130398748",
   "labels": [
-    "windows-x64"
+    "macos-arm64"
   ],
   "wheels": {
+    "macos-arm64-abi3": "bab7ee1e219ffa49c2834cb2bbc405eac45c3d6db444ebb572fb991753fa17b9",
+    "macos-arm64-cp310": "6677a4ef958132967d048d1ed2332ec8652cbfc696ac7db2a526cdc133b3ba12",
+    "macos-arm64-cp311": "f52081b31a9e0241fa940f7b1d2f5c028eead6ef34a8ce0721d4084770d25d46",
+    "macos-arm64-cp312": "7cfb23a4dd85ccb03906031583354b69a7623c289a43700b1a47b8c9048f2d43",
+    "macos-arm64-cp313": "3191a433e0a4722e6e3f994b71dcc4693b6e0e2df522b32402b274848b8a2a68",
+    "macos-arm64-cp39": "eaaad99db61cb33e375e319df7e07f2a45ed77e2af46a06ca2aa697628a5917e",
     "windows-x64-abi3": "95f569d16cd65ad839e2773b2df63b111e079163a37684ee02de247602dca57e",
     "windows-x64-cp310": "0e371d1bf0928d99d12e6f613e7c5e27d2d66ca182c138019f4303c4e3d1dd69",
     "windows-x64-cp311": "56bd92dfb7429b2484632b41990cfc240b415b91a750c578333a0bb58ec81000",
