@@ -2,6 +2,6 @@
 # Same three checks as core.lock (tools/ci/fetch_core.py).
 schema = 1
 core_repository = "qector-mega-core"
-commit = "045aaf7c893bf1622b5af8b08e657b5face82d9f"
-tree = "e30c798eefb21104a5a58fd904d1a30273aeef97"
-archive_sha256 = "959eb25579ca03c0d63e7a457c8182248a24c02892bcbde8d30179fdc0d300d1"
+commit = "f6261bc5001be2f22e03f05b54b5317cdf02fb33"
+tree = "3c3d0d8aa2628035c6075734fd045b0c927638a0"
+archive_sha256 = "72a2b5250cc43e73e8513e53f4eacea9b7be0298ce2c3f59f0f1856f663e3b5a"
