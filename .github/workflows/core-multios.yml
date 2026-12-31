@@ -1,4 +1,4 @@
-# Builds and tests the PRIVATE core (qector-mega-core, at the commit core.lock names) on Windows x64 and
+# Builds the PRIVATE core (qector-mega-core, at the commit core.lock names) on Windows x64 and
 # macOS arm64, on this public repository's runners. Manual dispatch, `ci-*` branches and tags. Nothing is published.
 # On a `ci-*` ref a wheel that passed every check is kept for review, encrypted (see below). The release files are
 # those reviewed wheels themselves (verify/SHA256SUMS-5.1.0.txt), so a release tag starts no build here: a second
@@ -8,8 +8,12 @@
 # driver exists for macOS) and avx512 (x86 only). windows-2022: CUDA 12.9 accepts Visual Studio 2022 and
 # refuses the newer one of windows-latest. The core's scripts/ci_native_deps.py installs NVIDIA's compiler,
 # CUTLASS and MS-MPI, each pinned by SHA-256 or commit. No runner has an NVIDIA GPU: those paths are compiled,
-# linked and checked for a typed refusal here, not executed. The OpenCL kernels are compiled in on both systems
+# and linked here, not executed. The OpenCL kernels are compiled in on both systems
 # too, and are not known to run on either hosted runner (no usable OpenCL device).
+#
+# Nothing of qector_mega RUNS here: it never runs without an active licence, and no licence is configured on these
+# machines. The tests are compiled, the wheels are built, read and installed, never imported. A green run is not a
+# test result for Windows or macOS.
 #
 # This log is public. Every git, cargo, maturin, pip and check command runs through tools/ci/quiet.py, which
 # writes all of its output to a file and prints only the step name, its exit code and summed test counts:
@@ -22,13 +26,12 @@
 # qector-mega-core), a secret of the `core-build` environment, which only `main`, `ci-*` refs and the release tag may use. The
 # checkout must match core.lock: commit, tree and the SHA-256 of `git archive --format=tar <commit>`.
 #
-# gates: clippy -D warnings, lib / integration / doc tests on the platform's wheel aggregate (Python 3.13).
+# gates: clippy -D warnings, and the lib and integration tests compiled, on the platform's wheel aggregate (Python 3.13).
 # wheel: six release wheels per system, one job each: CPython 3.9, 3.10, 3.11, 3.12 and 3.13, and one cp39-abi3
 # wheel (PyO3 abi3-py39, the stable ABI) for 3.14 and later. Each has the platform's licence notices and the build
 # paths remapped, and passes: its name and platform tag; verify_wheel_matrix.py (gate 8: linked libraries and
 # minimum OS; gate 11: PEP 639 metadata); tools/ci/wheel_static.py (leaks, notices vs SBOM); then the same wheel
-# installed in a clean venv of its own CPython (the abi3 wheel: 3.9, 3.13 and 3.14) and checked by
-# tools/ci/wheel_checks.py and by the core's wheel smoke suite (Community tier). Actions: GitHub-owned only, pinned by commit.
+# installed in a clean venv of its own CPython (the abi3 wheel: 3.9, 3.13 and 3.14). Actions: GitHub-owned only, pinned by commit.
 name: core-multios
 
 on:
@@ -105,24 +108,12 @@ jobs:
           v = os.path.join(os.path.dirname(sys.executable), "python%d.%d" % sys.version_info[:2])
           print("PYO3_PYTHON=" + (v if os.name != "nt" and os.path.exists(v) else sys.executable))
           PY
-      # The three test steps also run when an earlier gate failed, so one run reports every failure; the job still fails.
+      # Compile only: QECTOR Mega never runs without an active licence, and none is configured here.
       - name: clippy (all targets, -D warnings)
         run: $Q clippy "$QLOGS" --cwd "$CORE" -- cargo clippy --locked --all-targets --no-default-features --features ${{ matrix.features }} -- -D warnings
-      - name: lib tests
+      - name: compile the lib and integration tests (not run)
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: $Q test-lib "$QLOGS" --cwd "$CORE" -- cargo test --locked --no-fail-fast --lib --no-default-features --features ${{ matrix.features }}
-      - name: integration tests
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        env:
-          QECTOR_REQUIRE_MPI: ${{ runner.os == 'Windows' && '1' || '' }}  # MS-MPI is installed there: no skip
-        run: $Q test-integration "$QLOGS" --cwd "$CORE" -- cargo test --locked --no-fail-fast --test '*' --no-default-features --features ${{ matrix.features }}
-      - name: doc tests
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        # Repeats build.rs's Windows link arguments (delay-loading of OpenCL.dll and msmpi.dll), which cargo also
-        # passes to doc tests; link.exe takes "-" for "/", which Git Bash rewrites.
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then export RUSTDOCFLAGS="-C link-arg=-DELAYLOAD:OpenCL.dll -C link-arg=-DELAYLOAD:msmpi.dll -C link-arg=-NODEFAULTLIB:LIBCMT -C link-arg=delayimp.lib"; fi
-          $Q test-doc "$QLOGS" --cwd "$CORE" -- cargo test --locked --no-fail-fast --doc --no-default-features --features ${{ matrix.features }}
+        run: $Q tests-compile "$QLOGS" --cwd "$CORE" -- cargo test --locked --no-run --lib --test '*' --no-default-features --features ${{ matrix.features }}
       - name: Seal the logs (failure only)
         if: failure()
         run: |
@@ -239,12 +230,9 @@ jobs:
         run: $Q verify-wheel-matrix "$QLOGS" --cwd "$CORE" -- python scripts/verify_wheel_matrix.py --dist "$QDIST" --python-version ${{ matrix.python }} ${{ matrix.wheel == 'abi3' && '--abi3' || '' }}
       - name: Leaks, payload, licence notices vs SBOM
         run: $Q wheel-static "$QLOGS" -- python pub/tools/ci/wheel_static.py "$(ls "$QDIST"/*.whl)" "$CORE" ${{ matrix.label }}
-      - name: Install in clean venvs and check (its own CPython; abi3 on 3.9, 3.13 and 3.14; Community tier)
+      - name: Install in clean venvs (its own CPython; abi3 on 3.9, 3.13 and 3.14), never imported
         run: |
           WHEEL="$(ls "$QDIST"/*.whl)"
-          CHECKS="$GITHUB_WORKSPACE/pub/tools/ci/wheel_checks.py"
-          WANT="python,cascade,gnn,opencl,mcp,grpc,pin,ultra_beam,fpga_host,fusion,cram_tier,online,rl,onnx_runtime,mpi,telemetry,mlir,llvm_ir,wasm"
-          if [ "$RUNNER_OS" = "Windows" ]; then WANT="$WANT,cuda,cutlass,avx512"; fi
           rc=0
           specs=("${{ matrix.python }}|${{ steps.target.outputs.python-path }}")
           if [ "${{ matrix.wheel }}" = abi3 ]; then specs+=("3.13|${{ steps.py313.outputs.python-path }}" "3.14|${{ steps.py314.outputs.python-path }}"); fi
@@ -253,8 +241,6 @@ jobs:
             "$exe" -m venv "$venv"
             if [ -x "$venv/Scripts/python.exe" ]; then PY="$venv/Scripts/python.exe"; else PY="$venv/bin/python"; fi
             $Q "install-py$v" "$QLOGS" --cwd "$RUNNER_TEMP" -- "$PY" -m pip install "$WHEEL" || rc=1
-            $Q "checks-py$v" "$QLOGS" --cwd "$RUNNER_TEMP" -- "$PY" -I "$CHECKS" "$WANT" || rc=1
-            PYTHONUTF8=1 $Q "smoke-py$v" "$QLOGS" --cwd "$RUNNER_TEMP" -- "$PY" "$CORE/tests/smoke_wheel.py" || rc=1
           done
           exit $rc
       - name: Encrypt the verified wheel for review (ci-* refs)
@@ -263,18 +249,6 @@ jobs:
         run: |
           $Q pyrage "$RUNNER_TEMP/qlogs-meta" -- python -m pip install pyrage
           python pub/tools/ci/seal_logs.py "$QDIST" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/review-${{ matrix.label }}-${{ matrix.wheel }}.age"
-      - name: Encrypt the same wheel for installed-wheels.yml (ci-* refs)
-        if: startsWith(github.ref, 'refs/heads/ci-') || startsWith(github.ref, 'refs/tags/ci-')
-        env:
-          CORE_DEPLOY_KEY: ${{ secrets.CORE_DEPLOY_KEY }}
-        run: python pub/tools/ci/transfer.py seal "$QDIST" "$GITHUB_RUN_ID" "$RUNNER_TEMP/transfer-${{ matrix.label }}-${{ matrix.wheel }}.age"
-      - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
-        if: startsWith(github.ref, 'refs/heads/ci-') || startsWith(github.ref, 'refs/tags/ci-')
-        with:
-          name: transfer-${{ matrix.label }}-${{ matrix.wheel }}-age
-          path: ${{ runner.temp }}/transfer-${{ matrix.label }}-${{ matrix.wheel }}.age
-          if-no-files-found: error
-          retention-days: 7
       - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
         if: startsWith(github.ref, 'refs/heads/ci-') || startsWith(github.ref, 'refs/tags/ci-')
         with:

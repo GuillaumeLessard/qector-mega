@@ -1,4 +1,5 @@
 # age recipient for CI failure logs (tools/ci/seal_logs.py). Public key only; the identity is the owner's.
 age1lwhv4ljer8n5xwvaefmchje9cw8uluf94q9x9nst38j4z2kr2c3s2lhqhd
-# 5.1.0 test builds of ci-5.1.0-2: the session that builds and checks them. Removed before the release.
-age174j5lrrfqn5u9cf2gvgqxgdtk59tdnvptsp7j793las3jp83pfwsperafw
+# 5.1.0 builds of ci-5.1.0-4: the session that builds and checks them. Replaces the key of the earlier test
+# builds. Removed before the release.
+age1dna69a0ss4ugr6spvkj06xjhyhn8g7r9uz399zxkdc9hl8fyfu4qpqm4p0
