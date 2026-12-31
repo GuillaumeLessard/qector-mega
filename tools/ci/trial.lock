@@ -1,0 +1,7 @@
+# The commit of the private core that holds the wheels, the tests and the trial licence of licensed-wheels.yml.
+# Same three checks as core.lock (tools/ci/fetch_core.py).
+schema = 1
+core_repository = "qector-mega-core"
+commit = "fdfe4bab3898b48cb6fe22ce3b2b4abc8515ad70"
+tree = "26b74f76cf7c01d2eae1701c480e9bb75680802e"
+archive_sha256 = "d643d474e1ead66702407b0e50505d205cdd815b73035be060ad2e5e4b0c61d7"

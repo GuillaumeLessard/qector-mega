@@ -1,0 +1,97 @@
+# Runs the FINAL Windows x64 and macOS arm64 wheels once, under a short trial licence. It builds nothing and publishes
+# nothing. `ci-licence-*` branches only.
+#
+# The wheels, their checksums, the test scripts and the licence are on one branch of the private core, at the commit
+# tools/ci/trial.lock names, fetched as core-multios.yml fetches the core. Nothing private is in this repository.
+#
+# This log is public: it shows step names, wheel names and counts. The licence is a file that only the test processes are
+# told about (by the private driver, scripts/installed/run_licensed.py): it is on no command line, in no step's environment
+# and in no output, and the driver cuts it out of every log it writes. It proves the licence active before it runs
+# anything else, and stops if it is not. The detailed results leave encrypted to the keys in tools/ci/ci-logs.age.pub,
+# for 7 days. No runner has an NVIDIA GPU, so no CUDA result comes from here.
+name: licensed-wheels
+
+on:
+  push:
+    branches: ["ci-licence-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: licensed-wheels-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  licensed:
+    name: licensed-${{ matrix.label }}-${{ matrix.case }}
+    runs-on: ${{ matrix.label == 'macos-arm64' && 'macos-15' || 'windows-2022' }}
+    environment: core-build
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [windows-x64, macos-arm64]
+        case: [cp39, cp310, cp311, cp312, cp313, abi3-on-3.9, abi3-on-3.13, abi3-on-3.14]
+        include:
+          - { case: cp39, wheel: cp39-cp39, python: "3.9" }
+          - { case: cp310, wheel: cp310-cp310, python: "3.10" }
+          - { case: cp311, wheel: cp311-cp311, python: "3.11" }
+          - { case: cp312, wheel: cp312-cp312, python: "3.12" }
+          - { case: cp313, wheel: cp313-cp313, python: "3.13" }
+          - { case: abi3-on-3.9, wheel: cp39-abi3, python: "3.9" }
+          - { case: abi3-on-3.13, wheel: cp39-abi3, python: "3.13" }
+          - { case: abi3-on-3.14, wheel: cp39-abi3, python: "3.14" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332  # v4.1.7
+        with:
+          path: pub
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        id: target
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.13"
+      - name: Paths
+        run: |
+          echo "TRIAL=$RUNNER_TEMP/trial" >> "$GITHUB_ENV"
+          echo "QLOGS=$RUNNER_TEMP/qlogs" >> "$GITHUB_ENV"
+          echo "QOUT=$RUNNER_TEMP/qout" >> "$GITHUB_ENV"
+          echo "Q=python $GITHUB_WORKSPACE/pub/tools/ci/quiet.py" >> "$GITHUB_ENV"
+      - name: Fetch the wheels, the tests and the licence at trial.lock
+        env:
+          CORE_DEPLOY_KEY: ${{ secrets.CORE_DEPLOY_KEY }}
+        run: |
+          python pub/tools/ci/fetch_core.py pub/tools/ci/trial.lock "$TRIAL" "$QLOGS"
+          $Q pyrage "$QLOGS" -- python -m pip install pyrage
+      - name: Prove the licence, then test the wheel in a clean environment
+        # The driver checks the SHA-256 before it installs anything. No secret is in the environment of this step.
+        run: |
+          TAG="${{ matrix.wheel }}-${{ matrix.label == 'macos-arm64' && 'macosx_11_0_arm64' || 'win_amd64' }}"
+          rc=0
+          $Q licensed "$QLOGS" -- python "$TRIAL/scripts/installed/run_licensed.py" --tag "$TAG" "$TRIAL" "$QOUT" --python "${{ steps.target.outputs.python-path }}" || rc=$?
+          python pub/tools/ci/installed_summary.py "$QOUT/summary.json"
+          exit $rc
+      - name: Encrypt the detailed results
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/qres"
+          for f in "$QOUT"/*.json "$QOUT"/*.log "$QLOGS"; do if [ -e "$f" ]; then cp -R "$f" "$RUNNER_TEMP/qres/"; fi; done
+          python pub/tools/ci/seal_logs.py "$RUNNER_TEMP/qres" pub/tools/ci/ci-logs.age.pub "$RUNNER_TEMP/licensed.age"
+      - uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
+        if: always()
+        with:
+          name: licensed-${{ matrix.label }}-${{ matrix.case }}-age
+          path: ${{ runner.temp }}/licensed.age
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Wipe the licence, the wheels, the scripts and the results
+        if: always()
+        run: |
+          rm -rf "${TRIAL:?}" "${QLOGS:?}" "${QOUT:?}" "${RUNNER_TEMP:?}/qres" "${RUNNER_TEMP:?}"/qector-* "${RUNNER_TEMP:?}"/*.age
+          echo "wiped: licence and wheels $([ -e "$TRIAL" ] && echo PRESENT || echo gone), results $([ -e "$QOUT" ] && echo PRESENT || echo gone)"

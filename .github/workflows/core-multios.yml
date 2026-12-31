@@ -37,7 +37,7 @@ name: core-multios
 on:
   workflow_dispatch: {}
   push:
-    branches: ["ci-*", "!ci-installed-*"]  # ci-installed-*: installed-wheels.yml tests wheels this workflow built
+    branches: ["ci-*", "!ci-installed-*", "!ci-licence-*"]  # those two test wheels this workflow built
     tags: ["ci-*"]
 
 permissions:
